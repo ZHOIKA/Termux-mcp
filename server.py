@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("TERMUX_MCP_TOKEN", "")
 PORT = int(os.environ.get("TERMUX_MCP_PORT", "8765"))
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ALLOWED_HOSTS.update(host.strip().lower() for host in os.environ.get("TERMUX_MCP_ALLOWED_HOSTS", "").split(",") if host.strip())
 PROTOCOLS = ("2025-03-26", "2025-06-18", "2025-11-25")
 TOOLS = {
     "adb_devices": ("Lista dispositivos ADB conectados.", ["devices", "-l"]),
@@ -81,7 +83,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401)
             self.close_connection = True
             return False
-        if self.headers.get("Host") not in (f"127.0.0.1:{PORT}",f"localhost:{PORT}"):
+        host = self.headers.get("Host", "").lower()
+        allowed = host in ALLOWED_HOSTS or any(host == f"{name}:443" for name in ALLOWED_HOSTS)
+        if not allowed:
             self.reply(403)
             self.close_connection = True
             return False
