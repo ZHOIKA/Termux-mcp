@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import shutil
 import subprocess
 import sys
@@ -79,8 +80,9 @@ def load_sync_key(path):
         raise RuntimeError(f"Chave de pareamento ausente em {path}. Gere-a no Site e salve no arquivo.")
     try:
         info = os.fstat(fd)
-        if not os.path.isfile(path) or info.st_size > 128:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 128:
             raise RuntimeError("Arquivo da chave de pareamento inválido.")
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "r", encoding="ascii") as stream:
             fd = -1
             value = stream.read(129).strip()
