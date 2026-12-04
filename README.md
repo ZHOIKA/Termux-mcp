@@ -1,40 +1,87 @@
 # Termux MCP
 
-Servidor MCP independente para diagnóstico ADB no Android. Sem dependências Python externas.
+Servidor MCP para diagnóstico ADB no Android. Sem dependências Python externas.
 
-## Instalar e iniciar
+## Instalar
 
-No Termux, sem su:
+No Termux:
 
-```sh
-pkg install git python android-tools cloudflared -y
+\`\`\`sh
+pkg install git python android-tools cloudflared curl -y
 git clone https://github.com/ZHOIKA/Termux-mcp.git
 cd Termux-mcp
+\`\`\`
+
+Se o repositório já estiver clonado, atualize antes:
+
+\`\`\`sh
+cd ~/Termux-mcp
+git pull
+\`\`\`
+
+## Endereço fixo (recomendado)
+
+O modo abaixo usa um túnel Cloudflare nomeado. Depois da configuração inicial, o hostname e o Bearer Token permanecem iguais entre reinicializações.
+
+### Configurar uma vez no Cloudflare
+
+1. No painel Cloudflare, crie um túnel nomeado para o Termux.
+2. Adicione um hostname público, por exemplo \`mcp.tavunox.shop\`, apontando para \`http://127.0.0.1:8765\`.
+3. Copie o token do túnel e salve-o no Termux sem colocá-lo no chat:
+
+\`\`\`sh
+mkdir -p ~/.config/termux-mcp
+chmod 700 ~/.config/termux-mcp
+read -r -s -p "Token do túnel Cloudflare: " CF_TOKEN
+echo
+printf '%s\n' "$CF_TOKEN" > ~/.config/termux-mcp/cloudflare-token
+unset CF_TOKEN
+chmod 600 ~/.config/termux-mcp/cloudflare-token
+\`\`\`
+
+### Iniciar
+
+\`\`\`sh
+python start.py --named-tunnel --hostname mcp.tavunox.shop
+\`\`\`
+
+Na primeira inicialização, o programa cria um Bearer Token persistente em \`~/.config/termux-mcp/bearer.token\` e mostra o valor no terminal. No Site Termux Connect, configure uma vez:
+
+- Endpoint MCP: \`https://mcp.tavunox.shop/mcp\`
+- Bearer Token: o valor mostrado na primeira inicialização
+
+Depois disso, o comando acima inicia o servidor e o túnel, valida a conexão externa e mantém os processos ativos. Ctrl+C encerra tudo. Não apague \`bearer.token\`; se ele for removido, será criado outro token e o Site precisará ser atualizado.
+
+## Túnel temporário
+
+Para testes, ainda é possível usar um Cloudflare Quick Tunnel:
+
+\`\`\`sh
 python start.py --tunnel
-```
+\`\`\`
 
-O repositório é privado; autentique-se no GitHub para clonar. Para uso apenas local, execute `python start.py`.
+O Bearer Token permanece salvo, mas o endereço \`trycloudflare.com\` muda a cada execução. Para evitar alterações recorrentes no Site, use o túnel nomeado.
 
-O inicializador cria uma chave nova a cada execução, usa a porta 8765, corrige o cabeçalho Host do Cloudflare, valida o initialize do MCP com e sem chave e imprime endpoint e token somente após os testes. Ctrl+C encerra os processos iniciados. Se a porta estiver ocupada, use --port 8766.
+Para uso apenas local, sem túnel:
+
+\`\`\`sh
+python start.py
+\`\`\`
 
 ## Ferramentas
 
-- adb_devices
-- android_model
-- android_version
-- android_battery
-- android_storage
+- \`adb_devices\`
+- \`android_model\`
+- \`android_version\`
+- \`android_battery\`
+- \`android_storage\`
 
-O ADB deve estar previamente pareado e conectado. Não há shell arbitrário, acesso a arquivos privados, comandos root ou ferramentas de alteração. A conexão HTTPS requer Bearer Token. Não publique tokens, não execute como root e encerre o túnel após o uso. Feche a instância antiga do termux-mcp e revogue o token anterior exposto.
-
-## ChatGPT
-
-O endpoint é MCP HTTP JSON-RPC stateless. Use um cliente MCP que permita configurar URL e cabeçalho Authorization: Bearer. Criar o túnel não instala uma integração no ChatGPT; a disponibilidade de clientes e autenticação depende do produto. O túnel gratuito é temporário e muda de endereço a cada execução.
+O ADB deve estar previamente pareado e conectado. O servidor não oferece shell arbitrário, acesso a arquivos privados, comandos root ou ferramentas de alteração. O endpoint exige Bearer Token. Mantenha os arquivos de token privados e encerre o túnel após o uso.
 
 ## Testes
 
-```sh
+\`\`\`sh
 python -m unittest -v
-```
+\`\`\`
 
-Versão inicial experimental, não testada em aparelho físico neste ambiente.
+Versão experimental; valide a conexão no seu aparelho antes de depender dela.
