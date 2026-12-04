@@ -60,6 +60,8 @@ class ToolError(Exception):
 
 def safe_log_value(value, limit=240):
     text = str(value or "").replace("\r", "?").replace("\n", "?").replace("\t", "?")
+    if TOKEN:
+        text = text.replace(TOKEN, "[redacted]")
     return "".join(c if ord(c) >= 32 else "?" for c in text)[:limit]
 
 
