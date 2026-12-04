@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 def request(url, token=None):
     # curl uses Termux's CA bundle; never follow redirects or expose tokens in argv.
@@ -64,6 +66,62 @@ def load_or_create_token(path):
         pass
     return token
 
+def load_sync_key(path):
+    path = path.expanduser()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        raise RuntimeError(f"Chave de pareamento ausente em {path}. Gere-a no Site e salve no arquivo.")
+    try:
+        info = os.fstat(fd)
+        if not os.path.isfile(path) or info.st_size > 128:
+            raise RuntimeError("Arquivo da chave de pareamento inválido.")
+        with os.fdopen(fd, "r", encoding="ascii") as stream:
+            fd = -1
+            value = stream.read(129).strip()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise RuntimeError("Formato da chave de pareamento inválido.")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        raise RuntimeError("Não foi possível restringir as permissões da chave local.")
+    return value
+
+def sync_site_endpoint(url, sync_key):
+    site_url = "https://termux-connect.generoushome64.chatgpt.site/api/sync/endpoint"
+    payload = json.dumps({"endpoint": url, "syncKey": sync_key}, separators=(",", ":")).encode("utf-8")
+    request_obj = urllib.request.Request(site_url, data=payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        with opener.open(request_obj, timeout=20) as response:
+            if response.status != 200:
+                raise RuntimeError(f"Site recusou a sincronização: HTTP {response.status}.")
+            raw = response.read(4097)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Site recusou a sincronização: HTTP {exc.code}.") from None
+    except (OSError, urllib.error.URLError, TimeoutError):
+        raise RuntimeError("Não foi possível sincronizar o endpoint com o Site privado.") from None
+    if len(raw) > 4096:
+        raise RuntimeError("Resposta do Site excedeu o limite permitido.")
+    try:
+        result = json.loads(raw)
+    except (UnicodeDecodeError, ValueError):
+        raise RuntimeError("Resposta de sincronização inválida.") from None
+    if not isinstance(result, dict) or result.get("synced") is not True or result.get("endpoint") != url:
+        raise RuntimeError("O Site não confirmou a sincronização do endpoint.")
+    return True
+
 def verify_public(url, token, tunnel, log_path, timeout=120):
     last_error = ""
     deadline = time.monotonic() + timeout
@@ -85,6 +143,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tunnel",action="store_true",help="Cloudflare Quick Tunnel (endereço muda ao reiniciar)")
     mode.add_argument("--named-tunnel",action="store_true",help="túnel Cloudflare nomeado com endereço fixo")
+    mode.add_argument("--auto",action="store_true",help="Quick Tunnel automático, sincronizado ao Site privado Termux Connect")
     parser.add_argument("--hostname",help="hostname público do túnel nomeado, por exemplo mcp.tavunox.shop")
     parser.add_argument("--cloudflare-token-file",default="~/.config/termux-mcp/cloudflare-token",
                         help="arquivo local com o token do túnel nomeado")
@@ -94,12 +153,14 @@ def main():
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Porta inválida.")
+    if args.auto and args.port != 8765:
+        parser.error("--auto usa a porta fixa 8765.")
     if args.named_tunnel:
         if not args.hostname or not re.fullmatch(r"(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+",args.hostname):
             parser.error("--named-tunnel exige --hostname com um domínio válido.")
     elif args.hostname:
         parser.error("--hostname só pode ser usado com --named-tunnel.")
-    needs_tunnel = args.tunnel or args.named_tunnel
+    needs_tunnel = args.tunnel or args.named_tunnel or args.auto
     if not shutil.which("adb") or not shutil.which("curl") or (needs_tunnel and not shutil.which("cloudflared")):
         raise SystemExit("Instale: pkg install android-tools cloudflared python curl")
     token = load_or_create_token(Path(args.token_file))
@@ -124,7 +185,7 @@ def main():
                 time.sleep(.25)
         else:
             raise RuntimeError("Servidor local indisponível.")
-        if args.tunnel:
+        if args.tunnel or args.auto:
             print("Servidor local verificado. Abrindo Cloudflare Quick Tunnel...",flush=True)
             with tempfile.TemporaryDirectory() as tmp:
                 log_path = Path(tmp)/"cloudflared.log"
@@ -146,6 +207,11 @@ def main():
                     raise RuntimeError("Túnel não ficou pronto. " + log_path.read_text(errors="replace")[-1000:])
                 print("Túnel criado. Validando HTTPS e autenticação...",flush=True)
                 verify_public(url,token,tunnel,log_path)
+                if args.auto:
+                    sync_key = load_sync_key(Path("~/.config/termux-mcp/site-sync.token"))
+                    sync_site_endpoint(url, sync_key)
+                    del sync_key
+                    print("Endpoint sincronizado com o Site privado.",flush=True)
         elif args.named_tunnel:
             print(f"Servidor local verificado. Iniciando túnel fixo para {args.hostname}...",flush=True)
             url = f"https://{args.hostname}/mcp"
