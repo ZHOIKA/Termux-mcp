@@ -159,7 +159,7 @@ def main():
                 verify_public(url,token,tunnel,log_path)
         else:
             url = local+"/mcp"
-        print(f"\nMCP verificado.\nEndpoint: {url}\nBearer Token: {token}\nToken salvo em: {Path(args.token_file).expanduser()}\nCtrl+C encerra. Não compartilhe a chave no chat.",flush=True)
+        print(f"\nMCP verificado.\nEndpoint: {url}\nBearer Token salvo em: {Path(args.token_file).expanduser()}\nCtrl+C encerra.",flush=True)
         while all(p.poll() is None for p in processes):
             time.sleep(1)
     except KeyboardInterrupt:
