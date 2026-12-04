@@ -54,16 +54,18 @@ class Tests(unittest.TestCase):
 
     def test_live_log_never_contains_file_content(self):
         secret_content = "conteudo-que-nao-pode-ir-para-log"
+        bearer = "bearer-token-que-nao-pode-ir-para-log-012345"
         capture = io.StringIO()
         def execute_as_test(name, args):
             return files.HANDLERS[name](args)
-        with tempfile.TemporaryDirectory() as directory, patch("server.run_root_file", side_effect=execute_as_test):
+        with tempfile.TemporaryDirectory() as directory, patch("server.run_root_file", side_effect=execute_as_test), patch.object(server, "TOKEN", bearer):
             with contextlib.redirect_stdout(capture):
-                result = server.execute_tool("file_write", {"path": os.path.join(directory, "x.txt"), "content": secret_content, "confirm_overwrite": False})
+                result = server.execute_tool("file_write", {"path": os.path.join(directory, bearer + ".txt"), "content": secret_content, "confirm_overwrite": False})
             self.assertFalse(result["isError"])
         self.assertIn("file_write", capture.getvalue())
         self.assertIn("sucesso", capture.getvalue())
         self.assertNotIn(secret_content, capture.getvalue())
+        self.assertNotIn(bearer, capture.getvalue())
 
 
 if __name__ == "__main__":
