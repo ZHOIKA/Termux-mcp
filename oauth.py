@@ -194,6 +194,10 @@ def approve(handler, params):
         data = lookup(conn, request_id, "request")
         pairing = lookup(conn, params.get("pair", "").strip(), "pair")
         if not data or pairing is None or (pairing.get("request") and pairing["request"] != digest(request_id)):
+            reason = ("solicitação ausente, expirada ou já usada" if not data else
+                      "chave ausente, expirada ou substituída" if pairing is None else
+                      "chave pertence a outra tentativa")
+            print("ChatGPT: autorização recusada — " + reason + ".", flush=True)
             return json_reply(handler, 400, {"error": "invalid_or_expired_pairing"})
         if data["redirect"] != setting(conn, "redirect"):
             return json_reply(handler, 400, {"error": "invalid_request"})
