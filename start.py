@@ -259,6 +259,16 @@ def main():
                 verify_public(url,token,tunnel,log_path)
         else:
             url = local+"/mcp"
+        if args.connect:
+            import oauth
+            with oauth.database() as conn:
+                redirect = oauth.setting(conn, "redirect")
+            if redirect:
+                pairing = oauth.pair(redirect)
+                print("\nChave OAuth de uso único (válida por 10 minutos): " + pairing, flush=True)
+                print("Abra a conexão no ChatGPT e informe essa chave na página de autorização.", flush=True)
+            else:
+                print("\nOAuth ainda não configurado. Cadastre uma vez o callback com: python oauth.py pair --redirect URL_DO_CALLBACK", flush=True)
         print(f"\nMCP verificado.\nEndpoint: {url}\nBearer Token salvo em: {Path(args.token_file).expanduser()}\nCtrl+C encerra.",flush=True)
         while all(p.poll() is None for p in processes):
             time.sleep(1)
