@@ -2,6 +2,26 @@
 
 Servidor MCP para diagnóstico ADB e operações explícitas de arquivo no Android. Não expõe shell nem execução arbitrária de comandos.
 
+## Conexão automática com domínio fixo
+
+No Termux, instale as dependências uma vez:
+
+```sh
+pkg install python curl cloudflared android-tools
+```
+
+Atualize o repositório e execute:
+
+```sh
+cd ~/Termux-mcp && git pull && python start.py --connect
+```
+
+O modo `--connect` usa `mcp.tavunox.shop` e a porta local 8765 por padrão, compatível com o túnel nomeado existente. Encerre primeiro os processos antigos que ocupam essa porta. Na primeira execução, se o arquivo `~/.config/termux-mcp/cloudflare-token` ainda não existir, o programa solicita o token do túnel sem exibi-lo e salva com permissão 600. Utilize um token renovado caso o anterior tenha sido exposto. O Bearer MCP é uma credencial separada, preservada em `~/.config/termux-mcp/bearer.token`.
+
+O programa inicia o servidor MCP deste repositório (não a API REST do pacote pip), verifica localmente a autenticação e o initialize, inicia o Cloudflare Tunnel e verifica o endpoint HTTPS. Requisições sem chave devem retornar 401 ou 403 externamente; uma chave incorreta deve retornar 401. O programa não altera DNS nem WAF. O túnel precisa apontar para `http://127.0.0.1:8765` e permitir POST autenticado em `/mcp`.
+
+O endpoint só é anunciado como verificado após initialize autenticado retornar 200. Ctrl+C encerra os processos iniciados pelo programa. A inclusão do endpoint e do Bearer em um cliente MCP compatível é uma etapa separada; não há registro automático no ChatGPT.
+
 ## Pareamento privado com Termux Connect
 
 1. Abra o Site privado Termux Connect e gere uma chave de pareamento. Ela aparece uma única vez; o backend guarda apenas o hash. A chave é separada do Bearer MCP e do token Cloudflare.
@@ -25,10 +45,10 @@ No painel privado, use **Revogar chave** para invalidar a credencial atual ou **
 O modo nomeado continua disponível, sem exigir pareamento Quick Tunnel:
 
 ```sh
-cd ~/Termux-mcp && git pull && python start.py --named-tunnel --hostname mcp.tavunox.shop --port 3000
+cd ~/Termux-mcp && git pull && python start.py --named-tunnel --hostname mcp.tavunox.shop --port 8765
 ```
 
-O túnel nomeado existente precisa encaminhar para `http://127.0.0.1:3000`. O Bearer Token fica no arquivo local configurado e o Site conserva o token em armazenamento cifrado. Não apague nem compartilhe o arquivo do Bearer ou o token Cloudflare.
+O túnel nomeado existente precisa encaminhar para `http://127.0.0.1:8765`. O Bearer Token fica no arquivo local configurado e o Site conserva o token em armazenamento cifrado. Não apague nem compartilhe o arquivo do Bearer ou o token Cloudflare.
 
 Para abrir um Quick Tunnel sem sincronizar ao Site, mantenha a opção legada:
 
