@@ -76,7 +76,7 @@ TOOL_DEFS += [
  {"name":"app_export_apk","description":"Copia o APK instalado para /MCP/<pacote>.apk.","inputSchema":obj({"package":{"type":"string","maxLength":255}},["package"]),"annotations":{"readOnlyHint":True,"destructiveHint":False,"openWorldHint":False}},
  {"name":"app_dump_memory","description":"Copia até 128 MiB das regiões legíveis do processo de um app em execução para /MCP e grava mapa dos endereços.","inputSchema":obj({"package":{"type":"string","maxLength":255}},["package"]),"annotations":{"readOnlyHint":True,"destructiveHint":False,"openWorldHint":False}},
 ]
- {"name":"terminal_exec","description":"Executa qualquer comando de shell como root no Android conectado. Comando pode alterar ou apagar dados do sistema.","inputSchema":obj({"command":{"type":"string","minLength":1,"maxLength":16384}},["command"]),"annotations":{"readOnlyHint":False,"destructiveHint":True,"openWorldHint":True}},
+TOOL_DEFS.append({{"name":"terminal_exec","description":"Executa qualquer comando de shell como root no Android conectado. Comando pode alterar ou apagar dados do sistema.","inputSchema":obj({"command":{"type":"string","minLength":1,"maxLength":16384}},["command"]),"annotations":{"readOnlyHint":False,"destructiveHint":True,"openWorldHint":True}}})
 WORKSPACE = Path.home() / "MCP"
 for tool in TOOL_DEFS:
     if tool["name"].startswith("file_"):
