@@ -273,9 +273,7 @@ def main():
             with oauth.database() as conn:
                 redirect = oauth.setting(conn, "redirect")
             if redirect:
-                pairing = oauth.pair(redirect)
-                print("\nChave OAuth de uso único (válida por 10 minutos): " + pairing, flush=True)
-                print("Abra a conexão no ChatGPT e informe essa chave na página de autorização.", flush=True)
+                print("\nOAuth pronto. Uma nova chave aparecerá aqui quando você conectar o ChatGPT.", flush=True)
             else:
                 print("\nOAuth ainda não configurado. Cadastre uma vez o callback com: python oauth.py pair --redirect URL_DO_CALLBACK", flush=True)
         print(f"\nMCP verificado.\nEndpoint: {url}\nBearer Token salvo em: {Path(args.token_file).expanduser()}\nCtrl+C encerra.",flush=True)
@@ -299,3 +297,4 @@ def main():
                 p.wait()
 if __name__ == "__main__":
     main()
+
