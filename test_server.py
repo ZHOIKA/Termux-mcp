@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
 
     def test_list_includes_diagnostics_and_files_but_no_shell(self):
         names = {tool["name"] for tool in self.call("tools/list")["result"]["tools"]}
-        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names), 14)
         self.assertTrue({"file_list", "file_read", "file_create", "file_mkdir", "file_write", "file_append", "file_move", "file_delete"}.issubset(names))
         self.assertNotIn("shell", names)
 
@@ -71,3 +71,49 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = server.Path(temp.name) / "MCP"
+        self.enterContext(patch.object(server, "WORKSPACE", self.root))
+        self.root_call = self.enterContext(patch.object(server, "run_root_file"))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+    def tearDown(self):
+        self.root_call.assert_not_called()
+
+    def op(self, name, error=False, **args):
+        result = server.execute_tool("file_" + name, args)
+        self.assertEqual(result["isError"], error, result)
+        if not error:
+            return json.loads(result["content"][0]["text"])
+
+    def test_lifecycle(self):
+        path = "/MCP/a"
+        self.op("mkdir", path="/MCP/docs")
+        self.op("create", path=path)
+        self.op("write", path=path, content="Oi", confirm_overwrite=True)
+        self.op("append", path=path, content=", Davi!")
+        self.op("edit", path=path, old_text="Oi", new_text="Olá", confirm_overwrite=True)
+        self.assertEqual(self.op("read", path=path)["content"], "Olá, Davi!")
+        self.op("move", source=path, destination="/MCP/docs/b", confirm_overwrite=False)
+        self.assertEqual(self.op("list", path="/MCP/docs")["count"], 1)
+        self.op("delete", path="/MCP/docs/b", confirm_delete=True)
+        self.op("delete", path="/MCP/docs", confirm_delete=True)
+        self.assertEqual(self.op("list", path="/MCP")["count"], 0)
+
+    def test_guardrails(self):
+        path = "/MCP/a"
+        self.op("write", path=path, content="aaa", confirm_overwrite=False)
+        self.op("edit", True, path=path, old_text="aa", new_text="", confirm_overwrite=True)
+        self.op("edit", True, path=path, old_text="aaa", new_text="", confirm_overwrite=False)
+        self.op("delete", True, path=path, confirm_delete=False)
+        self.op("delete", True, path="/MCP", confirm_delete=True, recursive=True)
+        self.op("move", True, source=path, destination="/outside", confirm_overwrite=False)
+        (self.root / "link").symlink_to(self.root.parent)
+        self.op("list", True, path="/MCP/link")
+        self.op("list", True, path="/MCP/../outside")
+        self.assertEqual(self.op("read", path=path)["content"], "aaa")

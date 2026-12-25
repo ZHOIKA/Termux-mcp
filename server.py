@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stateless MCP server for ADB diagnostics and confirmed Android file operations."""
 import base64
+import root_file_helper as files
 import oauth
 import hmac
 import json
@@ -35,7 +36,7 @@ EMPTY = {"type": "object", "properties": {}, "required": [], "additionalProperti
 def obj(properties, required):
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
-PATH = {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Caminho absoluto no filesystem Android."}
+PATH = {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Use /MCP/nome para arquivos sem root na pasta ~/MCP do Termux."}
 CONTENT = {"type": "string", "maxLength": 1398104, "description": "Conteúdo do arquivo; máximo de 1 MiB após decodificação."}
 ENCODING = {"type": "string", "enum": ["utf-8", "base64"]}
 TOOL_DEFS = [
@@ -44,15 +45,27 @@ TOOL_DEFS = [
     for name, info in ADB_TOOLS.items()
 ]
 TOOL_DEFS += [
-    {"name": "file_list", "description": "Lista nomes, tipos e tamanhos de até 1000 itens de um diretório. Leitura via root.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "file_read", "description": "Lê arquivo de até 256 KiB via root. Use encoding base64 para dados binários.", "inputSchema": obj({"path": PATH, "encoding": ENCODING, "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_READ}}, ["path"]), "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "file_create", "description": "Cria um arquivo vazio sem substituir um existente. Caminho absoluto; acesso via root.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "file_mkdir", "description": "Cria um diretório vazio; falha se já existir. Caminho absoluto; acesso via root.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
-    {"name": "file_write", "description": "Cria ou substitui arquivo via root. Se já existir, confirme explicitamente com confirm_overwrite=true. Máximo 1 MiB por chamada.", "inputSchema": obj({"path": PATH, "content": CONTENT, "encoding": ENCODING, "confirm_overwrite": {"type": "boolean", "description": "Obrigatório. Use true para autorizar substituir arquivo existente; false só cria novo."}}, ["path", "content", "confirm_overwrite"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
-    {"name": "file_append", "description": "Acrescenta até 1 MiB ao arquivo via root; tamanho final limitado a 1 MiB.", "inputSchema": obj({"path": PATH, "content": CONTENT, "encoding": ENCODING}, ["path", "content"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
-    {"name": "file_move", "description": "Move ou renomeia arquivo/diretório via root. Se o destino existir, confirme com confirm_overwrite=true.", "inputSchema": obj({"source": PATH, "destination": PATH, "confirm_overwrite": {"type": "boolean", "description": "Obrigatório. Use true para autorizar substituir destino existente."}}, ["source", "destination", "confirm_overwrite"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
-    {"name": "file_delete", "description": "Apaga arquivo, link ou diretório via root. Requer confirm_delete=true. Diretório não vazio também exige recursive=true.", "inputSchema": obj({"path": PATH, "recursive": {"type": "boolean"}, "confirm_delete": {"type": "boolean", "description": "Obrigatório e deve ser true para autorizar exclusão."}}, ["path", "recursive", "confirm_delete"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
+    {"name": "file_list", "description": "Lista nomes, tipos e tamanhos de até 1000 itens de um diretório.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
+    {"name": "file_read", "description": "Lê arquivo de até 256 KiB. Use encoding base64 para dados binários.", "inputSchema": obj({"path": PATH, "encoding": ENCODING, "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_READ}}, ["path"]), "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
+    {"name": "file_create", "description": "Cria um arquivo vazio sem substituir um existente. Caminho absoluto.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
+    {"name": "file_mkdir", "description": "Cria um diretório vazio; falha se já existir. Caminho absoluto.", "inputSchema": obj({"path": PATH}, ["path"]), "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
+    {"name": "file_write", "description": "Cria ou substitui arquivo. Se já existir, confirme explicitamente com confirm_overwrite=true. Máximo 1 MiB por chamada.", "inputSchema": obj({"path": PATH, "content": CONTENT, "encoding": ENCODING, "confirm_overwrite": {"type": "boolean", "description": "Obrigatório. Use true para autorizar substituir arquivo existente; false só cria novo."}}, ["path", "content", "confirm_overwrite"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
+    {"name": "file_append", "description": "Acrescenta até 1 MiB ao arquivo; tamanho final limitado a 1 MiB.", "inputSchema": obj({"path": PATH, "content": CONTENT, "encoding": ENCODING}, ["path", "content"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
+    {"name": "file_move", "description": "Move ou renomeia arquivo/diretório. Se o destino existir, confirme com confirm_overwrite=true.", "inputSchema": obj({"source": PATH, "destination": PATH, "confirm_overwrite": {"type": "boolean", "description": "Obrigatório. Use true para autorizar substituir destino existente."}}, ["source", "destination", "confirm_overwrite"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
+    {"name": "file_delete", "description": "Apaga arquivo, link ou diretório. Requer confirm_delete=true. Diretório não vazio também exige recursive=true.", "inputSchema": obj({"path": PATH, "recursive": {"type": "boolean"}, "confirm_delete": {"type": "boolean", "description": "Obrigatório e deve ser true para autorizar exclusão."}}, ["path", "confirm_delete"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
 ]
+TOOL_DEFS.append({
+    "name": "file_edit",
+    "description": "Substitui um trecho único de texto UTF-8 em /MCP, até 256 KiB.",
+    "inputSchema": obj({"path": PATH, "old_text": CONTENT, "new_text": CONTENT,
+                        "confirm_overwrite": {"type": "boolean"}},
+                       ["path", "old_text", "new_text", "confirm_overwrite"]),
+    "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
+})
+WORKSPACE = Path.home() / "MCP"
+for tool in TOOL_DEFS:
+    if tool["name"].startswith("file_"):
+        tool["description"] += " Use /MCP sem root."
 for tool in TOOL_DEFS:
     tool["_meta"] = {"securitySchemes": [{"type": "oauth2", "scopes": [oauth.SCOPE]}]}
 TOOLS_BY_NAME = {tool["name"]: tool for tool in TOOL_DEFS}
@@ -99,7 +112,7 @@ def validate_args(name, args):
         raise ToolError("CONFIRMATION_REQUIRED: informe confirm_overwrite")
     if name == "file_delete" and args.get("confirm_delete") is not True:
         raise ToolError("CONFIRMATION_REQUIRED: defina confirm_delete=true")
-    if name in {"file_list", "file_read", "file_create", "file_mkdir", "file_write", "file_append", "file_delete"}:
+    if name in {"file_edit", "file_list", "file_read", "file_create", "file_mkdir", "file_write", "file_append", "file_delete"}:
         path = args.get("path")
         if not isinstance(path, str) or not path.startswith("/") or "\x00" in path or ".." in path.split("/"):
             raise ToolError("INVALID_PATH: use caminho absoluto sem segmento '..'")
@@ -140,6 +153,47 @@ def file_summary(name, args, result):
     if name == "file_delete":
         return f"{path} - removido"
     return "operação concluída"
+
+
+def run_file(name, args):
+    keys = ("source", "destination") if name == "file_move" else ("path",)
+    paths = {key: Path("/" + args[key].lstrip("/")) for key in keys}
+    local = [path.is_relative_to("/MCP") for path in paths.values()]
+    if not any(local) and name != "file_edit":
+        return run_root_file(name, args)
+    if not all(local):
+        raise ToolError("INVALID_PATH: use apenas caminhos em /MCP")
+    WORKSPACE.mkdir(mode=0o700, exist_ok=True)
+    if WORKSPACE.is_symlink():
+        raise ToolError("SYMLINK: pasta MCP inválida")
+    mapped = dict(args)
+    for key, path in paths.items():
+        dest = WORKSPACE
+        for part in path.relative_to("/MCP").parts:
+            dest = dest / part
+            if dest.is_symlink():
+                raise ToolError("SYMLINK: links não permitidos em /MCP")
+        if dest == WORKSPACE and name != "file_list":
+            raise ToolError("INVALID_PATH: pasta principal protegida")
+        if dest.is_file() and dest.stat().st_nlink > 1:
+            raise ToolError("LINK: arquivo com múltiplos vínculos")
+        mapped[key] = str(dest)
+    if name == "file_edit":
+        if mapped["confirm_overwrite"] is not True:
+            raise ToolError("CONFIRMATION_REQUIRED: defina confirm_overwrite=true")
+        old = mapped["old_text"]
+        content = files.do_read(mapped)["content"]
+        if not old or content.find(old) < 0 or content.find(old) != content.rfind(old):
+            raise ToolError("MATCH: informe um trecho não vazio que apareça uma única vez")
+        mapped["content"] = content.replace(old, mapped["new_text"], 1)
+        if len(mapped["content"].encode()) > MAX_READ:
+            raise ToolError("LIMIT: edição excede 256 KiB")
+        name = "file_write"
+    result = files.HANDLERS[name](mapped)
+    for key, path in paths.items():
+        if key in result:
+            result[key] = str(path)
+    return result
 
 
 def run_root_file(name, args):
@@ -183,7 +237,7 @@ def execute_tool(name, args):
                 raise ToolError("ADB_ERROR: comando de diagnóstico retornou erro")
             summary = "diagnóstico concluído"
         else:
-            result_data = run_root_file(name, args)
+            result_data = run_file(name, args)
             result = {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
             summary = file_summary(name, args, result_data)
         log_line(f"{name} {path} sucesso - {summary}" if path else f"{name} sucesso - {summary}")

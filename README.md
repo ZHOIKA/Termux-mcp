@@ -1,6 +1,6 @@
 # Termux MCP
 
-Conecte o ChatGPT ao seu Android pelo Termux. Você pode consultar bateria, armazenamento e versão do sistema via ADB. As operações de arquivo exigem root. O servidor oferece 13 ferramentas e não aceita comandos livres de shell.
+Conecte o ChatGPT ao seu Android pelo Termux. Você pode consultar bateria, armazenamento e versão do sistema via ADB. Use /MCP para gerenciar arquivos sem root. O servidor oferece 14 ferramentas e não aceita comandos livres de shell.
 
 **Já instalou?** Encerre o túnel anterior com Ctrl+C e execute no Termux.
 
@@ -103,6 +103,17 @@ python tunnel.py
 
 Informe o novo ID e atualize a seleção no ChatGPT. Se mudou de organização, use também `--trocar-chave`.
 
+## Arquivos sem root
+
+O caminho virtual `/MCP` corresponde a `~/MCP` no Termux. A primeira operação cria a pasta. Use o prefixo em todos os caminhos, inclusive ao mover arquivos. Links simbólicos são recusados. Fora dessa área, as operações antigas continuam exigindo root. A edição por trecho só funciona em /MCP.
+
+Após atualizar e reiniciar, atualize a lista de ferramentas do conector para reconhecer `file_edit`. Experimente estes pedidos em sequência.
+
+1. Crie /MCP/oi.txt com o texto “Oi, Davi!”.
+2. Troque “Oi” por “Olá” em /MCP/oi.txt e leia o resultado.
+3. Renomeie /MCP/oi.txt para /MCP/teste.txt.
+4. Apague /MCP/teste.txt.
+
 ## Ferramentas disponíveis
 
 | Ferramenta | Entrada e resultado |
@@ -114,13 +125,14 @@ Informe o novo ID e atualize a seleção no ChatGPT. Se mudou de organização, 
 | `file_read` | `path` e opcionalmente `max_bytes`, até 256 KiB. |
 | `file_create`, `file_mkdir` | Criam arquivo vazio ou diretório em `path`. |
 | `file_write` | `path`, `content` e `confirm_overwrite`. Até 1 MiB. |
+| `file_edit` | `path`, `old_text`, `new_text` e `confirm_overwrite=true`. Trecho único em UTF-8, até 256 KiB antes e depois. |
 | `file_append` | `path` e `content`. Tamanho final até 1 MiB. |
 | `file_move` | `source`, `destination` e `confirm_overwrite`. |
 | `file_delete` | `path` e `confirm_delete=true`. Diretório não vazio exige também `recursive=true`. |
 
 As consultas ADB não recebem argumentos. As ferramentas de arquivo usam caminhos absolutos sem segmentos `..`. Leitura e envio de conteúdo aceitam `encoding` igual a `utf-8` ou `base64`. Use `confirm_overwrite=false` para evitar substituir um destino existente.
 
-**Atenção ao root.** O helper usa `su` e pode alterar ou excluir arquivos do sistema. Revise cada ação e limite o acesso ao seu conector privado. Se você só quer diagnósticos ADB, mantenha o root negado.
+**Fora de /MCP, atenção ao root.** O helper usa `su` e pode alterar ou excluir arquivos do sistema. Revise cada ação e limite o acesso ao seu conector privado. Se você só quer diagnósticos ADB, mantenha o root negado.
 
 ## Solução de problemas
 
