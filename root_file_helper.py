@@ -352,9 +352,16 @@ def shell_exec(args):
     result_file = jobs / (job_id + ".exit")
     wrapper = command + "\n__termux_mcp_code=$?; printf '%s' \"$__termux_mcp_code\" > " + str(result_file)
     try:
+        prefix = "/data/data/com.termux/files/usr"
+        env = dict(os.environ)
+        env["HOME"] = "/data/data/com.termux/files/home"
+        env["PREFIX"] = prefix
+        env["PATH"] = prefix + "/bin:/system/bin:/system/xbin"
+        env["LD_LIBRARY_PATH"] = prefix + "/lib"
+        env["TMPDIR"] = prefix + "/tmp"
         with open(output, "wb") as stream:
             subprocess.Popen(["/system/bin/sh", "-c", wrapper], stdin=subprocess.DEVNULL,
-                             stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+                             stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, env=env)
     except OSError as exc:
         fail("EXEC", str(exc)[:160])
     return {"job_id": job_id, "status": "running"}
