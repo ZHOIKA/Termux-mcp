@@ -207,6 +207,12 @@ def main():
     local = f"http://127.0.0.1:{args.port}"
     processes = []
     try:
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", args.port))
+            except OSError:
+                raise RuntimeError(f"Porta {args.port} já está em uso. Encerre a instância anterior do Termux MCP e tente novamente.")
         server = subprocess.Popen([sys.executable,str(Path(__file__).with_name("server.py"))],env=env)
         processes.append(server)
         for _ in range(20):
@@ -214,6 +220,8 @@ def main():
                 raise RuntimeError("Servidor não iniciou; verifique a porta.")
             try:
                 verify(local+"/mcp",token)
+                if server.poll() is not None:
+                    raise RuntimeError("Servidor novo encerrou durante a verificação.")
                 break
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 time.sleep(.25)
