@@ -75,7 +75,7 @@ def pair(redirect):
         if previous and previous != redirect:
             raise ValueError("Callback diferente: execute oauth.py revoke antes de cadastrar outro.")
         conn.execute("INSERT OR REPLACE INTO settings VALUES ('redirect',?)", (redirect,))
-        conn.execute("DELETE FROM credentials WHERE kind IN ('pair','request')")
+        conn.execute("DELETE FROM credentials WHERE kind = 'pair'")
         return issue(conn, "pair", 600, {})
 
 def revoke():
