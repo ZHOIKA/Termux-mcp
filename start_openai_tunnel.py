@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,47 @@ def install():
         staged.chmod(0o700)
         os.replace(staged, BIN)
     print(f"Cliente oficial {tag} instalado em {BIN}.", flush=True)
+
+
+def is_termux():
+    return bool(os.environ.get("TERMUX_VERSION") or
+                os.environ.get("PREFIX", "").startswith("/data/data/com.termux/"))
+
+
+def executable_works(path):
+    try:
+        result = subprocess.run([str(path), "--version"], capture_output=True,
+                                text=True, timeout=15)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def build_android():
+    missing = [tool for tool in ("git", "go", "clang") if not shutil.which(tool)]
+    if missing:
+        raise RuntimeError("Instale as dependências no Termux: pkg install git golang clang")
+    release = json.loads(download("https://api.github.com/repos/openai/tunnel-client/releases/latest"))
+    tag = release["tag_name"]
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise RuntimeError("Versão da release inválida.")
+    BIN.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    print(f"Compilando tunnel-client {tag} para Android. Isso pode demorar e baixar dependências.", flush=True)
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "source"
+        candidate = Path(directory) / "tunnel-client"
+        subprocess.run(["git", "clone", "--depth", "1", "--branch", tag,
+                        "https://github.com/openai/tunnel-client.git", str(source)], check=True)
+        build_env = dict(os.environ, GOOS="android", CGO_ENABLED="1", CC="clang")
+        subprocess.run(["go", "build", "-buildmode=pie", "-o", str(candidate), "./cmd/client"],
+                       cwd=source, env=build_env, check=True)
+        if not executable_works(candidate):
+            raise RuntimeError("O cliente compilado não iniciou no Android.")
+        staged = BIN.with_name(".tunnel-client.android.tmp")
+        shutil.copy2(candidate, staged)
+        staged.chmod(0o700)
+        os.replace(staged, BIN)
+    print("Cliente Android compilado e validado.", flush=True)
 
 
 def main():
