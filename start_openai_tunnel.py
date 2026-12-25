@@ -111,9 +111,14 @@ def main():
     tunnel_id = input("ID do túnel OpenAI: ").strip()
     if not re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", tunnel_id):
         raise RuntimeError("ID do túnel inválido.")
-    if not BIN.is_file():
-        print("Baixando o cliente oficial da OpenAI e verificando o SHA-256...", flush=True)
-        install()
+    if not BIN.is_file() or not executable_works(BIN):
+        if is_termux():
+            build_android()
+        else:
+            print("Baixando o cliente oficial da OpenAI e verificando o SHA-256...", flush=True)
+            install()
+        if not executable_works(BIN):
+            raise RuntimeError("O cliente instalado não iniciou neste sistema.")
     key = getpass.getpass("Cole a chave da OpenAI (não será exibida): ").strip()
     if not key.startswith("sk-") or any(c.isspace() for c in key):
         raise RuntimeError("Formato de chave inválido.")
