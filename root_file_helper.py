@@ -344,17 +344,39 @@ def shell_exec(args):
     command = args.get("command")
     if not isinstance(command, str) or not command.strip() or len(command) > 16384:
         fail("COMMAND", "comando vazio ou acima de 16 KiB")
+    import uuid
+    job_id = uuid.uuid4().hex
+    jobs = pathlib.Path("/data/data/com.termux/files/home/MCP/.termux-jobs")
+    jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output = jobs / (job_id + ".log")
+    result_file = jobs / (job_id + ".exit")
+    wrapper = command + "\n__termux_mcp_code=$?; printf '%s' \"$__termux_mcp_code\" > " + str(result_file)
     try:
-        result = subprocess.run(["/system/bin/sh", "-c", command], capture_output=True,
-                                text=True, errors="replace", timeout=120)
-    except subprocess.TimeoutExpired:
-        fail("TIMEOUT", "comando excedeu 120 segundos")
-    output = (result.stdout + result.stderr)[:64000]
-    return {"exit_code": result.returncode, "output": output}
+        with open(output, "wb") as stream:
+            subprocess.Popen(["/system/bin/sh", "-c", wrapper], stdin=subprocess.DEVNULL,
+                             stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        fail("EXEC", str(exc)[:160])
+    return {"job_id": job_id, "status": "running"}
+
+def shell_job_status(args):
+    import re
+    job_id = args.get("job_id", "")
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        fail("JOB", "identificador de tarefa inválido")
+    jobs = pathlib.Path("/data/data/com.termux/files/home/MCP/.termux-jobs")
+    output = jobs / (job_id + ".log")
+    result_file = jobs / (job_id + ".exit")
+    if not output.is_file():
+        fail("JOB", "tarefa não encontrada")
+    status = result_file.read_text().strip() if result_file.exists() else "running"
+    content = output.read_text(errors="replace")[-64000:]
+    return {"job_id": job_id, "status": status, "output": content}
 
 HANDLERS = {
     "shell_exec": shell_exec,
     "terminal_exec": shell_exec,
+    "terminal_job_status": shell_job_status,
     "app_list": app_list,
     "app_launch": app_launch,
     "app_export_apk": app_export_apk,
