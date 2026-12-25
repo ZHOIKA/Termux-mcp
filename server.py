@@ -74,6 +74,7 @@ TOOL_DEFS += [
  {"name":"app_list","description":"Lista apps instalados no Android.","inputSchema":EMPTY,"annotations":{"readOnlyHint":True,"destructiveHint":False,"openWorldHint":False}},
  {"name":"app_launch","description":"Abre um app instalado pelo nome de pacote Android.","inputSchema":obj({"package":{"type":"string","maxLength":255}},["package"]),"annotations":{"readOnlyHint":False,"destructiveHint":False,"openWorldHint":False}},
  {"name":"app_export_apk","description":"Copia o APK instalado para /MCP/<pacote>.apk.","inputSchema":obj({"package":{"type":"string","maxLength":255}},["package"]),"annotations":{"readOnlyHint":True,"destructiveHint":False,"openWorldHint":False}},
+ {"name":"app_dump_memory","description":"Copia até 128 MiB das regiões legíveis do processo de um app em execução para /MCP e grava mapa dos endereços.","inputSchema":obj({"package":{"type":"string","maxLength":255}},["package"]),"annotations":{"readOnlyHint":True,"destructiveHint":False,"openWorldHint":False}},
 ]
 WORKSPACE = Path.home() / "MCP"
 for tool in TOOL_DEFS:
@@ -240,7 +241,7 @@ def execute_tool(name, args):
         if name not in TOOLS_BY_NAME:
             raise ToolError("TOOL_NOT_FOUND: ferramenta não permitida")
         validate_args(name, args)
-        if name in {"app_list", "app_launch", "app_export_apk"}:
+        if name in {"app_list", "app_launch", "app_export_apk", "app_dump_memory"}:
             result_data = run_root_file(name, args)
             return {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
         if name == "terminal_message":
