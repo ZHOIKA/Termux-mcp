@@ -272,6 +272,60 @@ def app_launch(args):
     if started.returncode or "error" in detail.lower() or "exception" in detail.lower():
         fail("LAUNCH", detail or "Android recusou a abertura")
     return {"package": package, "activity": component, "android_response": detail or "Starting"}
+def app_dump_memory(args):
+    package = package_name(args.get("package"))
+    pid = None
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            command = open(f"/proc/{entry}/cmdline", "rb").read(512).split(b"\0", 1)[0].decode(errors="ignore")
+        except OSError:
+            continue
+        if command == package or command.startswith(package + ":"):
+            pid = int(entry)
+            break
+    if pid is None:
+        fail("PROCESS", "app não está rodando; abra-o e tente novamente")
+    maps_path = f"/proc/{pid}/maps"
+    mem_path = f"/proc/{pid}/mem"
+    destdir = pathlib.Path("/data/data/com.termux/files/home/MCP")
+    destdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dump = destdir / (package + ".memory.bin")
+    mapfile = destdir / (package + ".memory.map")
+    total = 0
+    entries = []
+    try:
+        with open(maps_path, encoding="utf-8") as maps, open(mem_path, "rb", buffering=0) as mem, open(dump, "wb") as out:
+            for line in maps:
+                fields = line.rstrip().split(maxsplit=5)
+                if len(fields) < 2 or "r" not in fields[1]:
+                    continue
+                start_s, end_s = fields[0].split("-", 1)
+                start, end = int(start_s, 16), int(end_s, 16)
+                size = end - start
+                if size <= 0 or total + size > 128 * 1024 * 1024:
+                    continue
+                try:
+                    data = os.pread(mem.fileno(), size, start)
+                except OSError:
+                    continue
+                if not data:
+                    continue
+                out.write(data)
+                entries.append(f"{start:016x}-{start+len(data):016x} offset={total} bytes={len(data)} perms={fields[1]} name={' '.join(fields[5:]) if len(fields)>5 else '[anon]'}")
+                total += len(data)
+        with open(mapfile, "w", encoding="utf-8") as out:
+            out.write("\n".join(entries) + "\n")
+        uid, gid = os.stat(destdir).st_uid, os.stat(destdir).st_gid
+        for path in (dump, mapfile):
+            os.chown(path, uid, gid)
+            os.chmod(path, 0o600)
+    except OSError as exc:
+        fail("DUMP", str(exc)[:180])
+    return {"package": package, "pid": pid, "dump": "/MCP/" + dump.name,
+            "map": "/MCP/" + mapfile.name, "bytes": total, "regions": len(entries)}
+
 def app_export_apk(args):
     package = package_name(args.get("package"))
     result = subprocess.run(["pm", "path", package], capture_output=True, text=True, timeout=15)
@@ -290,6 +344,7 @@ HANDLERS = {
     "app_list": app_list,
     "app_launch": app_launch,
     "app_export_apk": app_export_apk,
+    "app_dump_memory": app_dump_memory,
     "file_list": do_list,
     "file_read": do_read,
     "file_create": do_create,
