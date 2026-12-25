@@ -244,7 +244,7 @@ def app_list(args):
     with open("/data/system/packages.list", encoding="utf-8", errors="replace") as stream:
         for line in stream:
             fields = line.split()
-            if fields and package_name(fields[0]):
+            if fields and re.fullmatch(r"[A-Za-z0-9_.-]+", fields[0]):
                 packages.append(fields[0])
     return {"count": len(packages), "packages": sorted(packages)}
 
