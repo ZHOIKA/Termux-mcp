@@ -190,6 +190,7 @@ def approve(handler, params):
         lookup(conn, request_id, "request", True)
         code = issue(conn, "code", 120, data)
     location = data["redirect"] + "?" + urlencode({"code": code, "state": data["state"]})
+    print("ChatGPT: chave aceita. Redirecionando para o ChatGPT.", flush=True)
     handler.send_response(303)
     handler.send_header("Location", location)
     handler.send_header("Cache-Control", "no-store")
@@ -198,6 +199,7 @@ def approve(handler, params):
     handler.end_headers()
 
 def exchange(handler, params):
+    print("ChatGPT: solicitação de token recebida.", flush=True)
     if params.get("client_id") != CLIENT:
         return json_reply(handler, 400, {"error": "invalid_client"})
     if params.get("resource", RESOURCE) != RESOURCE:
@@ -225,6 +227,7 @@ def exchange(handler, params):
         data = {"resource": RESOURCE, "scope": SCOPE}
         access = issue(conn, "access", 3600, data)
         refresh = issue(conn, "refresh", 90 * 86400, data)
+    print("ChatGPT: token emitido com sucesso.", flush=True)
     return json_reply(handler, 200, {"access_token": access, "token_type": "Bearer",
         "expires_in": 3600, "refresh_token": refresh, "scope": SCOPE})
 
