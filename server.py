@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stateless MCP server for ADB diagnostics and confirmed Android file operations."""
 import base64
+import oauth
 import hmac
 import json
 import os
@@ -51,6 +52,8 @@ TOOL_DEFS += [
     {"name": "file_move", "description": "Move ou renomeia arquivo/diretório via root. Se o destino existir, confirme com confirm_overwrite=true.", "inputSchema": obj({"source": PATH, "destination": PATH, "confirm_overwrite": {"type": "boolean", "description": "Obrigatório. Use true para autorizar substituir destino existente."}}, ["source", "destination", "confirm_overwrite"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
     {"name": "file_delete", "description": "Apaga arquivo, link ou diretório via root. Requer confirm_delete=true. Diretório não vazio também exige recursive=true.", "inputSchema": obj({"path": PATH, "recursive": {"type": "boolean"}, "confirm_delete": {"type": "boolean", "description": "Obrigatório e deve ser true para autorizar exclusão."}}, ["path", "recursive", "confirm_delete"]), "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
 ]
+for tool in TOOL_DEFS:
+    tool["_meta"] = {"securitySchemes": [{"type": "oauth2", "scopes": [oauth.SCOPE]}]}
 TOOLS_BY_NAME = {tool["name"]: tool for tool in TOOL_DEFS}
 
 
@@ -229,15 +232,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         if code == 401:
-            self.send_header("WWW-Authenticate", 'Bearer realm="termux-mcp"')
+            self.send_header("WWW-Authenticate", 'Bearer realm="termux-mcp", resource_metadata="' + oauth.METADATA + '"')
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         if body:
             self.wfile.write(body)
     def allowed(self):
         if self.path != "/mcp":
+            self.close_connection = True
             self.reply(404)
             return False
-        if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode()):
+        auth = self.headers.get("Authorization", "")
+        if not ((TOKEN and hmac.compare_digest(auth.encode(), ("Bearer " + TOKEN).encode())) or (auth.startswith("Bearer ") and oauth.valid_access(auth[7:]))):
             self.reply(401)
             self.close_connection = True
             return False
@@ -252,12 +261,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
     def do_GET(self):
+        if oauth.route(self):
+            return
         if self.allowed():
             self.reply(405)
     def do_DELETE(self):
         if self.allowed():
             self.reply(405)
     def do_POST(self):
+        if oauth.route(self):
+            return
         if not self.allowed():
             return
         try:
