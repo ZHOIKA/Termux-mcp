@@ -265,7 +265,8 @@ def app_export_apk(args):
     dest = pathlib.Path("/data/data/com.termux/files/home/MCP") / (package + ".apk")
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     shutil.copyfile(base, dest)
-    os.chown(dest, os.stat(dest.parent).st_uid, os.stat(dest.parent).st_gid)\n    os.chmod(dest, 0o600)
+    os.chown(dest, os.stat(dest.parent).st_uid, os.stat(dest.parent).st_gid)
+    os.chmod(dest, 0o600)
     return {"package": package, "path": "/MCP/" + package + ".apk", "bytes": dest.stat().st_size}
 
 HANDLERS = {
