@@ -211,7 +211,11 @@ def route(handler):
         elif handler.command == "GET" and path == "/oauth/authorize":
             authorize(handler, fields(url.query))
         elif handler.command == "POST" and path == "/oauth/approve":
-            if handler.headers.get("Origin") != ISSUER:
+            # The approval form is served with a restrictive CSP and uses two
+            # independent single-use secrets (request and local pairing key).
+            # Referrer-Policy: no-referrer can cause browsers to send Origin: null.
+            # Reject explicit foreign origins; do not rely on ambient cookies.
+            if handler.headers.get("Origin") not in (None, "null", ISSUER) or handler.headers.get("Sec-Fetch-Site") == "cross-site":
                 json_reply(handler, 403, {"error": "invalid_origin"})
             else:
                 approve(handler, form(handler))
