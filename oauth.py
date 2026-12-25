@@ -131,11 +131,13 @@ def authorize(handler, query):
             return json_reply(handler, 400, {"error": "invalid_request"})
         request_id = issue(conn, "request", 600, {"redirect": query["redirect_uri"],
             "challenge": query["code_challenge"], "state": query["state"], "resource": RESOURCE, "scope": SCOPE})
+        pairing = issue(conn, "pair", 600, {"request": digest(request_id)})
+    print("\nChatGPT: nova autorização. Chave de uso único (10 minutos): " + pairing, flush=True)
     body = ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><title>Termux MCP</title>"
             "<h1>Autorizar ChatGPT no Termux</h1><p>Esta conexão permite as ferramentas de diagnóstico "
             "e operações de arquivos existentes, inclusive via root quando autorizado. "
             "Somente continue se você iniciou esta conexão.</p>"
-            "<p>Digite a chave de pareamento de uso único gerada no seu próprio Termux. "
+            "<p>Digite a chave de uso único que acabou de aparecer no terminal do Termux. "
             "Nunca use o token Cloudflare ou o Bearer nesta tela.</p>"
             "<form method='post' action='/oauth/approve'>"
             "<input type='hidden' name='request' value='" + html.escape(request_id, quote=True) + "'>"
@@ -147,11 +149,12 @@ def approve(handler, params):
     with database() as conn:
         request_id = params.get("request", "")
         data = lookup(conn, request_id, "request")
-        if not data or lookup(conn, params.get("pair", ""), "pair") is None:
+        pairing = lookup(conn, params.get("pair", "").strip(), "pair")
+        if not data or pairing is None or (pairing.get("request") and pairing["request"] != digest(request_id)):
             return json_reply(handler, 400, {"error": "invalid_or_expired_pairing"})
         if data["redirect"] != setting(conn, "redirect"):
             return json_reply(handler, 400, {"error": "invalid_request"})
-        lookup(conn, params["pair"], "pair", True)
+        lookup(conn, params["pair"].strip(), "pair", True)
         lookup(conn, request_id, "request", True)
         code = issue(conn, "code", 120, data)
     location = data["redirect"] + "?" + urlencode({"code": code, "state": data["state"]})
@@ -239,3 +242,4 @@ if __name__ == "__main__":
     else:
         revoke()
         print("Autorizações OAuth revogadas.")
+
