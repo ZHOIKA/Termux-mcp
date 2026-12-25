@@ -84,11 +84,7 @@ def build_android():
     missing = [tool for tool in ("git", "go", "clang") if not shutil.which(tool)]
     if missing:
         raise RuntimeError("Instale as dependências no Termux: pkg install git golang clang")
-    release = json.loads(download("https://api.github.com/repos/openai/tunnel-client/releases/latest"))
-    tag = release["tag_name"]
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise RuntimeError("Versão da release inválida.")
-    BIN.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # v0.0.12 requires Go 1.26.2; newer releases require Go 1.27.\n    tag = "v0.0.12"\n    BIN.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     print(f"Compilando tunnel-client {tag} para Android. Isso pode demorar e baixar dependências.", flush=True)
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "source"
