@@ -255,8 +255,6 @@ def app_launch(args):
     except OSError as exc:
         fail("LAUNCH", str(exc)[:160])
     return {"package": package, "launch_requested": True}
-        fail("LAUNCH", detail or "Android não conseguiu resolver a tela inicial do app")
-    return {"package": package, "launched": True}
 
 def app_export_apk(args):
     package = package_name(args.get("package"))
