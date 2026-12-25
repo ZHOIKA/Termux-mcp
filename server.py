@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from terminal_ui import status
+from terminal_events import notify, clean
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -61,6 +62,12 @@ TOOL_DEFS.append({
                         "confirm_overwrite": {"type": "boolean"}},
                        ["path", "old_text", "new_text", "confirm_overwrite"]),
     "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False},
+})
+TOOL_DEFS.append({
+    "name": "terminal_message",
+    "description": "Exibe um recado curto no terminal ativo do Termux. Não executa comandos.",
+    "inputSchema": obj({"message": {"type": "string", "maxLength": 240}}, ["message"]),
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 })
 WORKSPACE = Path.home() / "MCP"
 for tool in TOOL_DEFS:
@@ -227,6 +234,13 @@ def execute_tool(name, args):
         if name not in TOOLS_BY_NAME:
             raise ToolError("TOOL_NOT_FOUND: ferramenta não permitida")
         validate_args(name, args)
+        if name == "terminal_message":
+            text = safe_log_value(clean(args["message"]))
+            if not text:
+                raise ToolError("Mensagem vazia")
+            if not notify("message", text):
+                raise ToolError("Sem confirmação do terminal. Reinicie python tunnel.py.")
+            return {"content": [{"type": "text", "text": "Recado exibido."}], "isError": False}
         if name in ADB_TOOLS:
             adb = shutil.which("adb")
             if not adb:
@@ -240,10 +254,12 @@ def execute_tool(name, args):
             result_data = run_file(name, args)
             result = {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
             summary = file_summary(name, args, result_data)
+        notify("ok", safe_log_value(f"{name} {path}".strip()))
         log_line(f"{name} {path} sucesso - {summary}" if path else f"{name} sucesso - {summary}")
         return result
     except Exception as exc:
         message = safe_log_value(str(exc), 300)
+        notify("error", safe_log_value(f"{name} falhou"))
         log_line(f"{name} {path} erro - {message}" if path else f"{name} erro - {message}")
         return {"content": [{"type": "text", "text": message}], "isError": True}
 

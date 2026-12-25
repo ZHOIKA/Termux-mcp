@@ -4,6 +4,7 @@ import argparse
 import getpass
 import warnings
 from terminal_ui import status
+from terminal_events import display
 import hashlib
 import json
 import os
@@ -238,7 +239,8 @@ def main():
         return
     if verbose:
         status("4/4", "Iniciando o túnel…", 32)
-    run_client([client, "run", *common], env=env, verbose=verbose)
+    with display(CONFIG):
+        run_client([client, "run", *common], env=env, verbose=verbose)
 
 
 def cli():

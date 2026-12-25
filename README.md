@@ -1,6 +1,6 @@
 # Termux MCP
 
-Conecte o ChatGPT ao seu Android pelo Termux. Você pode consultar bateria, armazenamento e versão do sistema via ADB. Use /MCP para gerenciar arquivos sem root. O servidor oferece 14 ferramentas e não aceita comandos livres de shell.
+Conecte o ChatGPT ao seu Android pelo Termux. Você pode consultar bateria, armazenamento e versão do sistema via ADB. Use /MCP para gerenciar arquivos sem root. O servidor oferece 15 ferramentas e não aceita comandos livres de shell.
 
 **Já instalou?** Encerre o túnel anterior com Ctrl+C e execute no Termux.
 
@@ -102,6 +102,12 @@ python tunnel.py
 ```
 
 Informe o novo ID e atualize a seleção no ChatGPT. Se mudou de organização, use também `--trocar-chave`.
+
+## Recados no terminal
+
+Com o túnel aberto, peça **@Termux mostre “Oi, Davi!” no terminal**. A ferramenta `terminal_message` escreve até 240 caracteres em uma linha com o prefixo `[ChatGPT]`. O inicializador confirma a impressão por uma fila temporária privada. Recados não executam comandos. Depois de atualizar, reinicie o túnel e atualize as ferramentas do conector.
+
+As demais operações exibem uma linha de atividade. O conteúdo de arquivos não aparece no terminal. Para ler o arquivo do exemplo na própria tela, use `cat ~/MCP/oi.txt`.
 
 ## Arquivos sem root
 

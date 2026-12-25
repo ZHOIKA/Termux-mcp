@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
 
     def test_list_includes_diagnostics_and_files_but_no_shell(self):
         names = {tool["name"] for tool in self.call("tools/list")["result"]["tools"]}
-        self.assertEqual(len(names), 14)
+        self.assertEqual(len(names), 15)
         self.assertTrue({"file_list", "file_read", "file_create", "file_mkdir", "file_write", "file_append", "file_move", "file_delete"}.issubset(names))
         self.assertNotIn("shell", names)
 
@@ -117,3 +117,24 @@ class WorkspaceTests(unittest.TestCase):
         self.op("list", True, path="/MCP/link")
         self.op("list", True, path="/MCP/../outside")
         self.assertEqual(self.op("read", path=path)["content"], "aaa")
+
+
+class DisplayTests(unittest.TestCase):
+    def test_stdio_message(self):
+        import subprocess
+        import sys
+        from terminal_events import display
+        with tempfile.TemporaryDirectory() as home, contextlib.redirect_stderr(io.StringIO()) as output:
+            config = server.Path(home) / ".config/tunnel-client"
+            config.mkdir(parents=True)
+            def call():
+                request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "terminal_message", "arguments": {"message": "Oi, Davi!\n\033"}}}
+                proc = subprocess.run([sys.executable, "tunnel_stdio.py"], env=dict(os.environ, HOME=home),
+                                      input=json.dumps(request)+"\n", text=True, capture_output=True,
+                                      check=True, timeout=5)
+                return json.loads(proc.stdout)["result"]["isError"]
+            with display(config):
+                self.assertFalse(call())
+                self.assertEqual(output.getvalue(), "[ChatGPT] Oi, Davi!\n")
+            self.assertTrue(call())
