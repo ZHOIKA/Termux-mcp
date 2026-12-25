@@ -132,7 +132,8 @@ def authorize(handler, query):
         request_id = issue(conn, "request", 600, {"redirect": query["redirect_uri"],
             "challenge": query["code_challenge"], "state": query["state"], "resource": RESOURCE, "scope": SCOPE})
         pairing = issue(conn, "pair", 600, {"request": digest(request_id)})
-    print("\nChatGPT: nova autorização. Chave de uso único (10 minutos): " + pairing, flush=True)
+    attempt = digest(request_id)[:10].upper()
+    print("\nChatGPT: tentativa " + attempt + " | chave de uso único (10 minutos): " + pairing, flush=True)
     body = ("""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
 <title>Conectar Termux MCP</title><style>
@@ -144,7 +145,7 @@ label{display:block;margin:24px 0 8px;font-size:.88rem;font-weight:700}input{wid
 input:focus{border-color:#75e4a8;box-shadow:0 0 0 3px #75e4a830}button{width:100%;margin-top:16px;padding:15px;border:0;border-radius:12px;background:#8df2b7;color:#082015;font-size:1rem;font-weight:750;cursor:pointer}button:hover{background:#adffce}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .note{margin:22px 0 0;padding-top:18px;border-top:1px solid #293c32;font-size:.8rem;color:#92a79a}
 </style></head><body><main><span class="badge">TERMUX MCP</span><h1>Conectar ao ChatGPT</h1>
-<p>Use a chave que acabou de aparecer no terminal do Termux para autorizar esta conexão.</p>
+<p>Use a chave da tentativa <strong>""" + attempt + """</strong> mostrada no terminal do Termux. Cada tela tem sua própria chave.</p>
 <form method="post" action="/oauth/approve"><input type="hidden" name='request' value='""" + html.escape(request_id, quote=True) + """'>
 <label for="pair">Chave de pareamento</label><input id="pair" type="password" name="pair" placeholder="Cole sua chave aqui" required autocomplete="off" autocapitalize="none" spellcheck="false">
 <button type="button" id="check">Verificar chave</button>
