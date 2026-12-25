@@ -22,6 +22,24 @@ O programa inicia o servidor MCP deste repositório (não a API REST do pacote p
 
 O endpoint só é anunciado como verificado após initialize autenticado retornar 200. Ctrl+C encerra os processos iniciados pelo programa. A inclusão do endpoint e do Bearer em um cliente MCP compatível é uma etapa separada; não há registro automático no ChatGPT.
 
+## OAuth do ChatGPT (domínio fixo)
+
+Atualize o repositório, encerre a instância antiga e inicie novamente com `python start.py --connect`. A integração OAuth está disponível exclusivamente no domínio fixo mcp.tavunox.shop. Os clientes Bearer existentes continuam funcionando.
+
+Na criação do plugin, escolha OAuth, cliente definido pelo usuário, ID `termux-chatgpt`, método de autenticação do endpoint de token `none`, sem segredo, escopo `termux.access`. Copie a URL de callback **exata** exibida pelo ChatGPT. No Termux, execute:
+
+```sh
+python oauth.py pair --redirect 'COLE_A_URL_DE_CALLBACK_AQUI'
+```
+
+A chave de pareamento é válida por 10 minutos e funciona uma única vez. Digite-a exclusivamente na página de autorização HTTPS do próprio domínio. Não envie a chave para chats ou GitHub. Nunca use o token Cloudflare nessa página.
+
+Metadados: `https://mcp.tavunox.shop/.well-known/oauth-protected-resource` e `https://mcp.tavunox.shop/.well-known/oauth-authorization-server`. Autorização: `https://mcp.tavunox.shop/oauth/authorize`; token: `https://mcp.tavunox.shop/oauth/token`; recurso: `https://mcp.tavunox.shop/mcp`. Sem DCR, CIMD ou OIDC.
+
+Os tokens OAuth ficam persistidos como hashes no banco privado `~/.config/termux-mcp/oauth.sqlite3`; o access token dura uma hora, e o refresh token é rotacionado com validade de 90 dias. Para revogar todos os acessos OAuth, execute `python oauth.py revoke`. Isso não revoga o Bearer antigo. Autorize apenas a sua própria conexão: as ferramentas existentes incluem operações de arquivos via root quando autorizado. O servidor continua exigindo credencial em todas as chamadas MCP.
+
+Teste local: `python -m unittest -v`. O firewall deve permitir que requisições sem credencial a /mcp cheguem ao servidor e recebam 401 com WWW-Authenticate; não remova a autenticação do servidor.
+
 ## Pareamento privado com Termux Connect
 
 1. Abra o Site privado Termux Connect e gere uma chave de pareamento. Ela aparece uma única vez; o backend guarda apenas o hash. A chave é separada do Bearer MCP e do token Cloudflare.
