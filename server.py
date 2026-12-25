@@ -238,13 +238,22 @@ def run_root_file(name, args):
 
 def execute_tool(name, args):
     path = args.get("path") or args.get("source") or ""
-    log_line(f"{name} {path} iniciando" if path else f"{name} iniciando")
     try:
         if name not in TOOLS_BY_NAME:
             raise ToolError("TOOL_NOT_FOUND: ferramenta não permitida")
         validate_args(name, args)
+        if name == "terminal_exec":
+            command = safe_log_value(args["command"], 180)
+            command = re.sub(r"(?i)(token|password|secret|api[_-]?key)(=|\\s+)([^\\s]+)", r"\\1\\2[oculto]", command)
+            notify("message", "$ " + command)
+        else:
+            notify("message", f"{name} {path}".strip())
         if name in {"app_list", "app_launch", "app_export_apk", "app_dump_memory", "terminal_exec", "terminal_job_status"}:
             result_data = run_root_file(name, args)
+            if name == "terminal_exec":
+                notify("ok", f"comando iniciado · tarefa {result_data.get('job_id', '?')}")
+            else:
+                notify("ok", f"{name} concluído")
             return {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
         if name == "terminal_message":
             text = safe_log_value(clean(args["message"]))
@@ -260,19 +269,17 @@ def execute_tool(name, args):
             proc = subprocess.run([adb, *ADB_TOOLS[name][1]], capture_output=True, text=True, errors="replace", timeout=12)
             result = {"content": [{"type": "text", "text": (proc.stdout + proc.stderr)[:16000] or "(sem saída)"}], "isError": proc.returncode != 0}
             if proc.returncode:
-                raise ToolError("ADB_ERROR: comando de diagnóstico retornou erro")
+                raise ToolError("ADB_ERROR: " + safe_log_value(proc.stderr or "comando falhou", 220))
             summary = "diagnóstico concluído"
         else:
             result_data = run_file(name, args)
             result = {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
             summary = file_summary(name, args, result_data)
-        notify("ok", safe_log_value(f"{name} {path}".strip()))
-        log_line(f"{name} {path} sucesso - {summary}" if path else f"{name} sucesso - {summary}")
+        notify("ok", f"{name} {path} · {summary}".strip())
         return result
     except Exception as exc:
         message = safe_log_value(str(exc), 300)
-        notify("error", safe_log_value(f"{name} falhou"))
-        log_line(f"{name} {path} erro - {message}" if path else f"{name} erro - {message}")
+        notify("error", f"{name} {path} · {message}".strip())
         return {"content": [{"type": "text", "text": message}], "isError": True}
 
 
