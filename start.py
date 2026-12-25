@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start the local Termux MCP server and either a temporary or stable Cloudflare tunnel."""
 import argparse
+import getpass
 import json
 import os
 from pathlib import Path
@@ -36,10 +37,13 @@ def request(url, token=None):
         data = None
     return int(status),data
 
-def verify(url,token):
+def verify(url,token, public=False):
     status, _ = request(url)
+    if status not in ((401, 403) if public else (401,)):
+        raise RuntimeError(f"Teste sem chave: HTTP {status}; esperado bloqueio")
+    status, _ = request(url, secrets.token_hex(32))
     if status != 401:
-        raise RuntimeError(f"Teste sem chave: HTTP {status}; esperado 401")
+        raise RuntimeError(f"Teste com chave incorreta: HTTP {status}; esperado 401")
     status, data = request(url,token)
     if status != 200 or not isinstance(data,dict) or "serverInfo" not in data.get("result",{}):
         raise RuntimeError(f"Teste MCP autenticado: HTTP {status}; esperado 200 e initialize válido")
@@ -132,19 +136,43 @@ def verify_public(url, token, tunnel, log_path, timeout=120):
             logs = log_path.read_text(errors="replace")[-1000:] if log_path.exists() else ""
             raise RuntimeError("Cloudflare encerrou durante a validação. " + logs)
         try:
-            verify(url, token)
+            verify(url, token, public=True)
             return
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             last_error = str(exc)
             time.sleep(3)
     logs = log_path.read_text(errors="replace")[-1000:] if log_path.exists() else ""
-    raise RuntimeError("Teste externo falhou: " + last_error + "\n" + logs)
+    raise RuntimeError("Teste externo falhou: " + last_error + "\nConfira se o túnel aponta para a mesma porta local e se o WAF permite POST autenticado.")
+
+def load_cloudflare_token(path):
+    path = path.expanduser()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not path.exists():
+        if not sys.stdin.isatty():
+            raise RuntimeError("Configure o arquivo privado do token Cloudflare antes de iniciar.")
+        value = getpass.getpass("Token do túnel Cloudflare (não será exibido): ").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_+=/-]{40,4096}", value):
+            raise RuntimeError("Formato do token Cloudflare inválido; cole somente o token.")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            stream.write(value + "\n")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "r", encoding="ascii") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 4097:
+            raise RuntimeError("Arquivo do token Cloudflare inválido.")
+        os.fchmod(stream.fileno(), 0o600)
+        if not re.fullmatch(r"[A-Za-z0-9_+=/-]{40,4096}", stream.read().strip()):
+            raise RuntimeError("Token Cloudflare inválido.")
+    return path
+
 
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tunnel",action="store_true",help="Cloudflare Quick Tunnel (endereço muda ao reiniciar)")
     mode.add_argument("--named-tunnel",action="store_true",help="túnel Cloudflare nomeado com endereço fixo")
+    mode.add_argument("--connect",action="store_true",help="inicia e valida o túnel fixo Tavunox automaticamente")
     mode.add_argument("--auto",action="store_true",help="Quick Tunnel automático, sincronizado ao Site privado Termux Connect")
     parser.add_argument("--hostname",help="hostname público do túnel nomeado, por exemplo mcp.tavunox.shop")
     parser.add_argument("--cloudflare-token-file",default="~/.config/termux-mcp/cloudflare-token",
@@ -153,6 +181,9 @@ def main():
                         help="arquivo local do Bearer Token estável do servidor")
     parser.add_argument("--port",type=int,default=8765)
     args = parser.parse_args()
+    if args.connect:
+        args.named_tunnel = True
+        args.hostname = args.hostname or "mcp.tavunox.shop"
     if not 1024 <= args.port <= 65535:
         parser.error("Porta inválida.")
     if args.auto and args.port != 8765:
@@ -167,9 +198,10 @@ def main():
         raise SystemExit("Instale: pkg install android-tools cloudflared python curl")
     token = load_or_create_token(Path(args.token_file))
     if args.named_tunnel:
-        cf_token_path = Path(args.cloudflare_token_file).expanduser()
-        if not cf_token_path.is_file() or not cf_token_path.read_text(errors="replace").strip():
-            raise SystemExit(f"Token do Cloudflare não encontrado em {cf_token_path}. Configure-o uma vez conforme o README.")
+        try:
+            cf_token_path = load_cloudflare_token(Path(args.cloudflare_token_file))
+        except (RuntimeError, OSError) as exc:
+            raise SystemExit(str(exc))
     env = dict(os.environ,TERMUX_MCP_TOKEN=token,TERMUX_MCP_PORT=str(args.port),
                TERMUX_MCP_ALLOWED_HOSTS=args.hostname or "")
     local = f"http://127.0.0.1:{args.port}"
@@ -186,7 +218,7 @@ def main():
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 time.sleep(.25)
         else:
-            raise RuntimeError("Servidor local indisponível.")
+            raise RuntimeError(f"Servidor local indisponível na porta {args.port}; encerre instâncias antigas de termux-mcp e termux-native-mcp nessa porta.")
         if args.tunnel or args.auto:
             print("Servidor local verificado. Abrindo Cloudflare Quick Tunnel...",flush=True)
             with tempfile.TemporaryDirectory() as tmp:
@@ -230,6 +262,7 @@ def main():
         print(f"\nMCP verificado.\nEndpoint: {url}\nBearer Token salvo em: {Path(args.token_file).expanduser()}\nCtrl+C encerra.",flush=True)
         while all(p.poll() is None for p in processes):
             time.sleep(1)
+        raise RuntimeError("Um dos processos encerrou; execute novamente para reconectar.")
     except KeyboardInterrupt:
         pass
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
