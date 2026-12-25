@@ -200,6 +200,27 @@ def run_client(cmd, *, env, verbose=False):
             raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 
+def preflight():
+    status("CHECK", "Validando o servidor MCP…")
+    command = [
+        sys.executable, "-c",
+        "import json, server; print(json.dumps({'tools': len(server.TOOL_DEFS)}))",
+    ]
+    try:
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+                                errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"Não consegui iniciar o Python do MCP: {exc}") from None
+    if result.returncode:
+        detail = " ".join((result.stderr or result.stdout).split())[:500]
+        raise RuntimeError("Import do servidor falhou. " + (detail or "sem detalhe do Python"))
+    try:
+        count = json.loads(result.stdout).get("tools")
+    except (ValueError, AttributeError):
+        raise RuntimeError("O servidor importou, mas não retornou o diagnóstico MCP esperado.") from None
+    status("OK", f"Servidor MCP carregado com {count} ferramentas.", 32)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Conecta o Termux ao túnel OpenAI.")
     parser.add_argument("--trocar-chave", action="store_true", help="solicita outra chave de runtime")
@@ -210,6 +231,7 @@ def main():
     status("TERMUX MCP", "OpenAI  /  termux-mcp", 35)
     if verbose:
         status("1/4", "Verificando o cliente local…")
+    preflight()
     client = choose_client()
     CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
     profile = CONFIG / (PROFILE + ".yaml")
