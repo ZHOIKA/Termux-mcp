@@ -1,0 +1,237 @@
+"""Single-owner OAuth authorization-code + PKCE for the fixed HTTPS MCP endpoint."""
+import argparse
+import base64
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+ISSUER = "https://mcp.tavunox.shop"
+RESOURCE = ISSUER + "/mcp"
+CLIENT = "termux-chatgpt"
+SCOPE = "termux.access"
+METADATA = ISSUER + "/.well-known/oauth-protected-resource"
+DB = Path.home() / ".config/termux-mcp/oauth.sqlite3"
+REDIRECT = re.compile(r"https://chatgpt\.com/(?:connector/oauth/[A-Za-z0-9_-]{1,128}|connector_platform_oauth_redirect)")
+PKCE = re.compile(r"[A-Za-z0-9._~-]{43,128}")
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+@contextmanager
+def database():
+    DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(DB, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+    conn = sqlite3.connect(DB, timeout=10)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, expiry INTEGER NOT NULL, data TEXT NOT NULL)")
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM credentials WHERE expiry <= ?", (int(time.time()),))
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def setting(conn, key):
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+def issue(conn, kind, ttl, data):
+    token = secrets.token_urlsafe(32)
+    conn.execute("INSERT INTO credentials VALUES (?,?,?,?)",
+                 (digest(token), kind, int(time.time()) + ttl, json.dumps(data)))
+    return token
+
+def lookup(conn, token, kind, consume=False):
+    if not token or len(token) > 256:
+        return None
+    key = digest(token)
+    row = conn.execute("SELECT data FROM credentials WHERE hash=? AND kind=?", (key, kind)).fetchone()
+    if not row:
+        return None
+    if consume:
+        conn.execute("DELETE FROM credentials WHERE hash=?", (key,))
+    return json.loads(row[0])
+
+def pair(redirect):
+    if not REDIRECT.fullmatch(redirect):
+        raise ValueError("Use a URL de callback exata exibida pelo ChatGPT.")
+    with database() as conn:
+        previous = setting(conn, "redirect")
+        if previous and previous != redirect:
+            raise ValueError("Callback diferente: execute oauth.py revoke antes de cadastrar outro.")
+        conn.execute("INSERT OR REPLACE INTO settings VALUES ('redirect',?)", (redirect,))
+        conn.execute("DELETE FROM credentials WHERE kind IN ('pair','request')")
+        return issue(conn, "pair", 600, {})
+
+def revoke():
+    with database() as conn:
+        conn.execute("DELETE FROM credentials")
+        conn.execute("DELETE FROM settings")
+
+def valid_access(token):
+    if not token or len(token) > 256 or not DB.exists():
+        return False
+    with database() as conn:
+        data = lookup(conn, token, "access")
+        return bool(data and data.get("resource") == RESOURCE and data.get("scope") == SCOPE)
+
+def fields(raw):
+    parsed = parse_qs(raw, keep_blank_values=True, strict_parsing=False, max_num_fields=32)
+    if any(len(v) != 1 for v in parsed.values()):
+        raise ValueError("duplicate field")
+    return {k: v[0] for k, v in parsed.items()}
+
+def authorization_metadata():
+    return {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/oauth/authorize",
+            "token_endpoint": ISSUER + "/oauth/token", "response_types_supported": ["code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["none"], "scopes_supported": [SCOPE]}
+
+def resource_metadata():
+    return {"resource": RESOURCE, "authorization_servers": [ISSUER],
+            "scopes_supported": [SCOPE], "bearer_methods_supported": ["header"]}
+
+def json_reply(handler, code, value):
+    handler.reply(code, json.dumps(value).encode())
+
+def form(handler):
+    if handler.headers.get_content_type() != "application/x-www-form-urlencoded":
+        raise ValueError("content type")
+    n = int(handler.headers.get("Content-Length", "0"))
+    if not 0 < n <= 16384:
+        raise ValueError("body length")
+    return fields(handler.rfile.read(n).decode("utf-8"))
+
+def authorize(handler, query):
+    with database() as conn:
+        if (query.get("client_id") != CLIENT or not setting(conn, "redirect")
+                or query.get("redirect_uri") != setting(conn, "redirect")
+                or query.get("response_type") != "code"
+                or query.get("code_challenge_method") != "S256"
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", query.get("code_challenge", ""))
+                or query.get("resource", RESOURCE) != RESOURCE
+                or query.get("scope", SCOPE) not in ("", SCOPE)
+                or not query.get("state") or len(query["state"]) > 2048):
+            return json_reply(handler, 400, {"error": "invalid_request"})
+        request_id = issue(conn, "request", 600, {"redirect": query["redirect_uri"],
+            "challenge": query["code_challenge"], "state": query["state"], "resource": RESOURCE, "scope": SCOPE})
+    body = ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><title>Termux MCP</title>"
+            "<h1>Autorizar ChatGPT no Termux</h1><p>Esta conexão permite as ferramentas de diagnóstico "
+            "e operações de arquivos existentes, inclusive via root quando autorizado. "
+            "Somente continue se você iniciou esta conexão.</p>"
+            "<p>Digite a chave de pareamento de uso único gerada no seu próprio Termux. "
+            "Nunca use o token Cloudflare ou o Bearer nesta tela.</p>"
+            "<form method='post' action='/oauth/approve'>"
+            "<input type='hidden' name='request' value='" + html.escape(request_id, quote=True) + "'>"
+            "<input type='password' name='pair' required autocomplete='off'>"
+            "<button type='submit'>Autorizar</button></form></html>")
+    handler.reply(200, body.encode(), "text/html; charset=utf-8")
+
+def approve(handler, params):
+    with database() as conn:
+        request_id = params.get("request", "")
+        data = lookup(conn, request_id, "request")
+        if not data or lookup(conn, params.get("pair", ""), "pair") is None:
+            return json_reply(handler, 400, {"error": "invalid_or_expired_pairing"})
+        if data["redirect"] != setting(conn, "redirect"):
+            return json_reply(handler, 400, {"error": "invalid_request"})
+        lookup(conn, params["pair"], "pair", True)
+        lookup(conn, request_id, "request", True)
+        code = issue(conn, "code", 120, data)
+    location = data["redirect"] + "?" + urlencode({"code": code, "state": data["state"]})
+    handler.send_response(303)
+    handler.send_header("Location", location)
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Content-Length", "0")
+    handler.end_headers()
+
+def exchange(handler, params):
+    if params.get("client_id") != CLIENT:
+        return json_reply(handler, 400, {"error": "invalid_client"})
+    if params.get("resource", RESOURCE) != RESOURCE:
+        return json_reply(handler, 400, {"error": "invalid_target"})
+    with database() as conn:
+        grant = params.get("grant_type")
+        if grant == "authorization_code":
+            token = params.get("code", "")
+            data = lookup(conn, token, "code")
+            verifier = params.get("code_verifier", "")
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+            if (not data or not PKCE.fullmatch(verifier) or not secrets.compare_digest(data["challenge"], challenge)
+                    or params.get("redirect_uri") != data["redirect"]
+                    or data["redirect"] != setting(conn, "redirect")):
+                return json_reply(handler, 400, {"error": "invalid_grant"})
+            lookup(conn, token, "code", True)
+        elif grant == "refresh_token":
+            token = params.get("refresh_token", "")
+            data = lookup(conn, token, "refresh")
+            if not data or params.get("scope", SCOPE) not in ("", SCOPE):
+                return json_reply(handler, 400, {"error": "invalid_grant"})
+            lookup(conn, token, "refresh", True)
+        else:
+            return json_reply(handler, 400, {"error": "unsupported_grant_type"})
+        data = {"resource": RESOURCE, "scope": SCOPE}
+        access = issue(conn, "access", 3600, data)
+        refresh = issue(conn, "refresh", 90 * 86400, data)
+    return json_reply(handler, 200, {"access_token": access, "token_type": "Bearer",
+        "expires_in": 3600, "refresh_token": refresh, "scope": SCOPE})
+
+def route(handler):
+    if handler.headers.get("Host", "").lower() not in ("mcp.tavunox.shop", "mcp.tavunox.shop:443"):
+        return False
+    url = urlsplit(handler.path)
+    path = url.path
+    if path not in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+                    "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/approve", "/oauth/token"):
+        return False
+    # Close on early errors so unread HTTP bodies cannot corrupt the next request.
+    handler.close_connection = True
+    try:
+        if handler.command == "GET" and path.startswith("/.well-known/oauth-protected-resource"):
+            json_reply(handler, 200, resource_metadata())
+        elif handler.command == "GET" and path == "/.well-known/oauth-authorization-server":
+            json_reply(handler, 200, authorization_metadata())
+        elif handler.command == "GET" and path == "/oauth/authorize":
+            authorize(handler, fields(url.query))
+        elif handler.command == "POST" and path == "/oauth/approve":
+            if handler.headers.get("Origin") != ISSUER:
+                json_reply(handler, 403, {"error": "invalid_origin"})
+            else:
+                approve(handler, form(handler))
+        elif handler.command == "POST" and path == "/oauth/token":
+            exchange(handler, form(handler))
+        else:
+            json_reply(handler, 405, {"error": "method_not_allowed"})
+    except (ValueError, UnicodeError):
+        json_reply(handler, 400, {"error": "invalid_request"})
+    return True
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("pair")
+    p.add_argument("--redirect", required=True)
+    sub.add_parser("revoke")
+    args = parser.parse_args()
+    if args.command == "pair":
+        print("Chave de pareamento (10 minutos, uso único):", pair(args.redirect))
+    else:
+        revoke()
+        print("Autorizações OAuth revogadas.")
