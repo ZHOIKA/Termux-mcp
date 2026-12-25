@@ -354,6 +354,7 @@ def shell_exec(args):
 
 HANDLERS = {
     "shell_exec": shell_exec,
+    "terminal_exec": shell_exec,
     "app_list": app_list,
     "app_launch": app_launch,
     "app_export_apk": app_export_apk,
