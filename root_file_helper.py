@@ -250,8 +250,8 @@ def app_list(args):
 
 def app_launch(args):
     package = package_name(args.get("package"))
-    result = subprocess.run(["monkey", "-p", package, "1"], capture_output=True, text=True, timeout=15)
-    if result.returncode != 0 or "No activities found" in result.stdout:
+    result = subprocess.run(["/system/bin/am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package], capture_output=True, text=True, timeout=15)
+    if result.returncode != 0 or "unable to resolve Intent" in result.stdout.lower():
         fail("LAUNCH", "não foi possível abrir o app")
     return {"package": package, "launched": True}
 
