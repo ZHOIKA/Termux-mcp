@@ -40,9 +40,9 @@ class OAuthTests(unittest.TestCase):
             request1 = re.search(r"name='request' value='([^']+)'", first.body.decode()).group(1)
             request2 = re.search(r"name='request' value='([^']+)'", second.body.decode()).group(1)
             oauth.check_pair(first, {"request": request1, "pair": key})
-            self.assertTrue(json.loads(first.body)["valid"])
+            self.assertIn("Chave válida", first.body.decode())
             oauth.check_pair(second, {"request": request2, "pair": key})
-            self.assertFalse(json.loads(second.body)["valid"])
+            self.assertIn("Chave inválida", second.body.decode())
             oauth.approve(second, {"request": request2, "pair": key})
             self.assertEqual(second.status, 400)
             oauth.approve(first, {"request": request1, "pair": " " + key + " "})
@@ -50,7 +50,7 @@ class OAuthTests(unittest.TestCase):
             oauth.approve(first, {"request": request1, "pair": key})
             self.assertEqual(first.status, 400)
             oauth.check_pair(first, {"request": request1, "pair": key})
-            self.assertEqual(json.loads(first.body)["reason"], "request")
+            self.assertIn("página expirou", first.body.decode())
 
     def test_pair_code_pkce_refresh_and_revoke(self):
         from urllib.parse import parse_qs, urlsplit
