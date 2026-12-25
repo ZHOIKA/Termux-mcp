@@ -36,6 +36,8 @@ Se a pasta já existe, use o comando de atualização no topo. Mantenha o projet
 python tunnel.py
 ```
 
+O modo padrão resume a saída. Para acompanhar as quatro etapas e os logs completos, use `python tunnel.py --verbose`. Evite compartilhar os logs, pois podem conter identificadores e caminhos locais.
+
 | Etapa | O que acontece |
 | --- | --- |
 | 1/4 | Procura o cliente em `~/.local/bin` e no PATH. Se necessário, compila a versão v0.0.12 no Termux. |
@@ -78,6 +80,7 @@ Execute na pasta `~/Termux-mcp`.
 
 | Ação | Comando |
 | --- | --- |
+| Logs completos | `python tunnel.py --verbose` |
 | Iniciar | `python tunnel.py` |
 | Verificar sem manter o túnel aberto | `python tunnel.py --diagnostico` |
 | Substituir a chave e iniciar | `python tunnel.py --trocar-chave` |
@@ -85,7 +88,7 @@ Execute na pasta `~/Termux-mcp`.
 | Ver opções | `python tunnel.py --help` |
 | Encerrar | Ctrl+C na sessão do túnel |
 
-O diagnóstico também instala o cliente e configura o perfil se faltarem. As cores aparecem em terminais compatíveis. O cliente oficial controla a própria saída.
+O diagnóstico exibe a saída detalhada e também instala o cliente e configura o perfil se faltarem. As cores aparecem em terminais compatíveis. O cliente oficial controla a própria saída.
 
 ### Dados locais e troca de túnel
 

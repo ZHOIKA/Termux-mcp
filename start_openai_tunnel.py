@@ -151,19 +151,71 @@ def save_key(path, key):
         os.replace(staged, path)
 
 
+def run_client(cmd, *, env, verbose=False):
+    if verbose:
+        subprocess.run(cmd, env=env, check=True)
+        return
+    shown = set()
+    previous = None
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as proc:
+        try:
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    if not re.search(r"(?i)\b(error|fatal|fail(?:ed)?|warn(?:ing)?|panic)\b", line):
+                        continue
+                    event = {"level": "WARN" if "warn" in line.lower() else "ERROR", "msg": line}
+                if not isinstance(event, dict):
+                    continue
+                message = str(event.get("msg", ""))
+                level = str(event.get("level", "")).upper()
+                if level in ("WARN", "WARNING", "ERROR", "FATAL", "PANIC"):
+                    warning = level.startswith("W")
+                    detail = message or str(event.get("error") or level)
+                    detail = detail.replace(env["CONTROL_PLANE_API_KEY"], "***")
+                    detail = re.sub(r"(?:tunnel_|sk-)[\w-]+|\b[a-fA-F0-9]{32}\b", "***", detail)
+                    detail = " ".join("".join(c if c.isprintable() else " " for c in detail).split())[:160]
+                    if previous != (level, detail):
+                        status("AVISO" if warning else "ERRO", detail, 33 if warning else 31)
+                    previous = (level, detail)
+                elif cmd[1] == "run":
+                    url = str(event.get("ui_url", ""))
+                    if "ui" not in shown and re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):\d+/ui", url):
+                        status("PAINEL", url)
+                        shown.add("ui")
+                    if "started" not in shown and message.endswith("tunnel-client started"):
+                        status("OK", "Cliente iniciado. Ctrl+C para sair.", 32)
+                        shown.add("started")
+        except BaseException:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise
+        if proc.wait():
+            raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Conecta o Termux ao túnel OpenAI.")
     parser.add_argument("--trocar-chave", action="store_true", help="solicita outra chave de runtime")
     parser.add_argument("--diagnostico", action="store_true", help="verifica o perfil e sai")
+    parser.add_argument("--verbose", action="store_true", help="mostra a saída completa do cliente")
     args = parser.parse_args()
+    verbose = args.verbose or args.diagnostico
     status("TERMUX MCP", "OpenAI  /  termux-mcp", 35)
-    status("1/4", "Verificando o cliente local…")
+    if verbose:
+        status("1/4", "Verificando o cliente local…")
     client = choose_client()
     CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
     profile = CONFIG / (PROFILE + ".yaml")
     secret = CONFIG / (PROFILE + ".key")
     new = not profile.exists()
-    status("2/4", "Primeira configuração" if new else "Perfil encontrado. Reutilizando o ID.")
+    if verbose or new:
+        status("2/4", "Primeira configuração" if new else "Perfil encontrado. Reutilizando o ID.")
     if new:
         tunnel_id = input("ID do túnel OpenAI: ").strip()
         if not re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", tunnel_id):
@@ -173,18 +225,20 @@ def main():
     common = ["--profile", PROFILE]
     if new:
         command = shlex.join([sys.executable, str(ROOT / "tunnel_stdio.py")])
-        subprocess.run([client, "init", "--sample", "sample_mcp_stdio_local", *common,
-                        "--tunnel-id", tunnel_id, "--mcp-command", command], env=env, check=True)
-    status("3/4", "Verificando a configuração…")
-    subprocess.run([client, "doctor", *common, "--explain"], env=env, check=True)
+        run_client([client, "init", "--sample", "sample_mcp_stdio_local", *common,
+                        "--tunnel-id", tunnel_id, "--mcp-command", command], env=env, verbose=verbose)
+    if verbose:
+        status("3/4", "Verificando a configuração…")
+    run_client([client, "doctor", *common, "--explain"], env=env, verbose=verbose)
     if args.trocar_chave or not secret.exists():
         save_key(secret, key)
         status("OK", "Chave salva no diretório privado do Termux.", 32)
     if args.diagnostico:
         status("4/4", "Diagnóstico concluído. Túnel não iniciado.", 32)
         return
-    status("4/4", "Iniciando o túnel. Deixe o Termux aberto. Ctrl+C para parar.", 32)
-    subprocess.run([client, "run", *common], env=env, check=True)
+    if verbose:
+        status("4/4", "Iniciando o túnel…", 32)
+    run_client([client, "run", *common], env=env, verbose=verbose)
 
 
 def cli():
@@ -197,7 +251,7 @@ def cli():
         status("ERRO", "Use um terminal interativo para digitar os dados.", 31)
         return 1
     except subprocess.CalledProcessError as exc:
-        status("ERRO", f"{exc.cmd[1]} terminou com código {exc.returncode}. Confira a saída acima.", 31)
+        status("ERRO", f"{exc.cmd[1]} terminou com código {exc.returncode}. Use --verbose para detalhes.", 31)
         return 1
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, KeyError) as exc:
         status("ERRO", str(exc), 31)
