@@ -251,11 +251,27 @@ def app_list(args):
 def app_launch(args):
     package = package_name(args.get("package"))
     try:
-        subprocess.Popen(["/system/bin/am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        resolved = subprocess.run(
+            ["/system/bin/cmd", "package", "resolve-activity", "--brief",
+             "-a", "android.intent.action.MAIN", "-c",
+             "android.intent.category.LAUNCHER", package],
+            capture_output=True, text=True, timeout=6)
+        component = next((line.strip() for line in resolved.stdout.splitlines()
+                          if line.strip().startswith(package + "/")), None)
+        if resolved.returncode or not component:
+            detail = " ".join((resolved.stdout + " " + resolved.stderr).split())[:180]
+            fail("LAUNCH_RESOLVE", detail or "Android não encontrou a tela inicial do app")
+        started = subprocess.run(
+            ["/system/bin/am", "start", "-n", component],
+            capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired:
+        fail("LAUNCH_TIMEOUT", "Android demorou para responder ao pedido de abertura")
     except OSError as exc:
         fail("LAUNCH", str(exc)[:160])
-    return {"package": package, "launch_requested": True}
-
+    detail = " ".join((started.stdout + " " + started.stderr).split())[:220]
+    if started.returncode or "error" in detail.lower() or "exception" in detail.lower():
+        fail("LAUNCH", detail or "Android recusou a abertura")
+    return {"package": package, "activity": component, "android_response": detail or "Starting"}
 def app_export_apk(args):
     package = package_name(args.get("package"))
     result = subprocess.run(["pm", "path", package], capture_output=True, text=True, timeout=15)
