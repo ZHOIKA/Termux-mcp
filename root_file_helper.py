@@ -2,6 +2,9 @@
 """Fixed-operation root helper for Termux MCP file tools; no shell command API."""
 import base64
 import json
+import re
+import subprocess
+import pathlib
 import os
 import shutil
 import stat
@@ -229,7 +232,46 @@ def do_delete(args):
     return {"path": args["path"], "deleted": "file_or_link"}
 
 
+
+
+def package_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+", value):
+        fail("PACKAGE", "nome de pacote Android inválido")
+    return value
+
+def app_list(args):
+    packages = []
+    with open("/data/system/packages.list", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            fields = line.split()
+            if fields and package_name(fields[0]):
+                packages.append(fields[0])
+    return {"count": len(packages), "packages": sorted(packages)}
+
+def app_launch(args):
+    package = package_name(args.get("package"))
+    result = subprocess.run(["monkey", "-p", package, "1"], capture_output=True, text=True, timeout=15)
+    if result.returncode != 0 or "No activities found" in result.stdout:
+        fail("LAUNCH", "não foi possível abrir o app")
+    return {"package": package, "launched": True}
+
+def app_export_apk(args):
+    package = package_name(args.get("package"))
+    result = subprocess.run(["pm", "path", package], capture_output=True, text=True, timeout=15)
+    paths = [line.removeprefix("package:").strip() for line in result.stdout.splitlines() if line.startswith("package:")]
+    base = next((item for item in paths if item.endswith("/base.apk")), None)
+    if not base:
+        fail("APK", "APK base não encontrado para esse pacote")
+    dest = pathlib.Path("/data/data/com.termux/files/home/MCP") / (package + ".apk")
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.copyfile(base, dest)
+    os.chown(dest, os.stat(dest.parent).st_uid, os.stat(dest.parent).st_gid)\n    os.chmod(dest, 0o600)
+    return {"package": package, "path": "/MCP/" + package + ".apk", "bytes": dest.stat().st_size}
+
 HANDLERS = {
+    "app_list": app_list,
+    "app_launch": app_launch,
+    "app_export_apk": app_export_apk,
     "file_list": do_list,
     "file_read": do_read,
     "file_create": do_create,
