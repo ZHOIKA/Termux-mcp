@@ -59,9 +59,10 @@ class Tests(unittest.TestCase):
         def execute_as_test(name, args):
             return files.HANDLERS[name](args)
         with tempfile.TemporaryDirectory() as directory, patch("server.run_root_file", side_effect=execute_as_test), patch.object(server, "TOKEN", bearer):
-            with contextlib.redirect_stdout(capture):
+            with contextlib.redirect_stderr(capture), contextlib.redirect_stdout(io.StringIO()) as protocol:
                 result = server.execute_tool("file_write", {"path": os.path.join(directory, bearer + ".txt"), "content": secret_content, "confirm_overwrite": False})
             self.assertFalse(result["isError"])
+        self.assertEqual(protocol.getvalue(), "")
         self.assertIn("file_write", capture.getvalue())
         self.assertIn("sucesso", capture.getvalue())
         self.assertNotIn(secret_content, capture.getvalue())

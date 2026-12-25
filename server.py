@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from terminal_ui import status
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -69,7 +70,8 @@ def safe_log_value(value, limit=240):
 
 
 def log_line(message):
-    print(f"ChatGPT: {safe_log_value(message, 600)}", flush=True)
+    color = 31 if " erro - " in message else 32 if " sucesso - " in message else 36
+    status("ChatGPT", safe_log_value(message, 600), color)
 
 
 def validate_args(name, args):
@@ -293,4 +295,3 @@ if __name__ == "__main__":
     if len(TOKEN) < 32:
         raise SystemExit("Token ausente ou muito curto.")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
-

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Install the official tunnel client and start the local Termux MCP bridge."""
+import argparse
 import getpass
+import warnings
+from terminal_ui import status
 import hashlib
 import json
 import os
@@ -63,7 +66,7 @@ def install():
         staged.write_bytes(binary)
         staged.chmod(0o700)
         os.replace(staged, BIN)
-    print(f"Cliente oficial {tag} instalado em {BIN}.", flush=True)
+    status("OK", f"Cliente oficial {tag} instalado em {BIN}.", 32)
 
 
 def is_termux():
@@ -87,7 +90,7 @@ def build_android():
     # v0.0.12 requires Go 1.26.2; newer releases require Go 1.27.
     tag = "v0.0.12"
     BIN.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    print(f"Compilando tunnel-client {tag} para Android. Isso pode demorar e baixar dependências.", flush=True)
+    status("BUILD", f"Compilando tunnel-client {tag} para Android. Isso pode demorar e baixar dependências.", 33)
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "source"
         candidate = Path(directory) / "tunnel-client"
@@ -102,37 +105,105 @@ def build_android():
         shutil.copy2(candidate, staged)
         staged.chmod(0o700)
         os.replace(staged, BIN)
-    print("Cliente Android compilado e validado.", flush=True)
+    status("OK", "Cliente Android compilado e validado.", 32)
+
+
+PROFILE = "termux-mcp"
+CONFIG = Path.home() / ".config" / "tunnel-client"
+
+
+def choose_client():
+    for candidate in (BIN, shutil.which("tunnel-client")):
+        if candidate and executable_works(candidate):
+            return str(candidate)
+    if is_termux():
+        build_android()
+    else:
+        status("DOWNLOAD", "Baixando o cliente oficial e verificando SHA-256.")
+        install()
+    if not executable_works(BIN):
+        raise RuntimeError("O cliente instalado não iniciou neste sistema.")
+    return str(BIN)
+
+
+def credential(path, renew):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise RuntimeError("Caminho da chave inválido.")
+    if path.exists() and not renew:
+        path.chmod(0o600)
+        key = path.read_text().strip()
+    else:
+        status("AVISO", "A chave ficará em texto simples no Termux (600).", 33)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            key = getpass.getpass("Chave de runtime (sk-…): ").strip()
+    if not (key.startswith("sk-") and len(key) > 3 and key.isascii()
+            and key.isprintable() and " " not in key):
+        raise RuntimeError("Formato de chave inválido. Use --trocar-chave para corrigir.")
+    return key
+
+
+def save_key(path, key):
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / "key"
+        with open(staged, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
+            out.write(key)
+        os.replace(staged, path)
 
 
 def main():
-    tunnel_id = input("ID do túnel OpenAI: ").strip()
-    if not re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", tunnel_id):
-        raise RuntimeError("ID do túnel inválido.")
-    if not BIN.is_file() or not executable_works(BIN):
-        if is_termux():
-            build_android()
-        else:
-            print("Baixando o cliente oficial da OpenAI e verificando o SHA-256...", flush=True)
-            install()
-        if not executable_works(BIN):
-            raise RuntimeError("O cliente instalado não iniciou neste sistema.")
-    key = getpass.getpass("Cole a chave da OpenAI (não será exibida): ").strip()
-    if not key.startswith("sk-") or any(c.isspace() for c in key):
-        raise RuntimeError("Formato de chave inválido.")
+    parser = argparse.ArgumentParser(description="Conecta o Termux ao túnel OpenAI.")
+    parser.add_argument("--trocar-chave", action="store_true", help="solicita outra chave de runtime")
+    parser.add_argument("--diagnostico", action="store_true", help="verifica o perfil e sai")
+    args = parser.parse_args()
+    status("TERMUX MCP", "OpenAI  /  termux-mcp", 35)
+    status("1/4", "Verificando o cliente local…")
+    client = choose_client()
+    CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
+    profile = CONFIG / (PROFILE + ".yaml")
+    secret = CONFIG / (PROFILE + ".key")
+    new = not profile.exists()
+    status("2/4", "Primeira configuração" if new else "Perfil encontrado. Reutilizando o ID.")
+    if new:
+        tunnel_id = input("ID do túnel OpenAI: ").strip()
+        if not re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", tunnel_id):
+            raise RuntimeError("ID inválido. Copie o identificador tunnel_… do painel.")
+    key = credential(secret, args.trocar_chave)
     env = dict(os.environ, CONTROL_PLANE_API_KEY=key)
-    command = shlex.join([sys.executable, str(ROOT / "tunnel_stdio.py")])
-    init = [str(BIN), "init", "--sample", "sample_mcp_stdio_local", "--profile", "termux-mcp",
-            "--tunnel-id", tunnel_id, "--mcp-command", command]
-    subprocess.run(init, env=env, check=True)
-    subprocess.run([str(BIN), "doctor", "--profile", "termux-mcp", "--explain"], env=env, check=True)
-    print("Iniciando túnel. Mantenha este terminal aberto.", flush=True)
-    subprocess.run([str(BIN), "run", "--profile", "termux-mcp"], env=env, check=True)
+    common = ["--profile", PROFILE]
+    if new:
+        command = shlex.join([sys.executable, str(ROOT / "tunnel_stdio.py")])
+        subprocess.run([client, "init", "--sample", "sample_mcp_stdio_local", *common,
+                        "--tunnel-id", tunnel_id, "--mcp-command", command], env=env, check=True)
+    status("3/4", "Verificando a configuração…")
+    subprocess.run([client, "doctor", *common, "--explain"], env=env, check=True)
+    if args.trocar_chave or not secret.exists():
+        save_key(secret, key)
+        status("OK", "Chave salva no diretório privado do Termux.", 32)
+    if args.diagnostico:
+        status("4/4", "Diagnóstico concluído. Túnel não iniciado.", 32)
+        return
+    status("4/4", "Iniciando o túnel. Deixe o Termux aberto. Ctrl+C para parar.", 32)
+    subprocess.run([client, "run", *common], env=env, check=True)
+
+
+def cli():
+    try:
+        main()
+    except KeyboardInterrupt:
+        status("FIM", "Execução interrompida.", 33)
+        return 130
+    except (EOFError, getpass.GetPassWarning):
+        status("ERRO", "Use um terminal interativo para digitar os dados.", 31)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        status("ERRO", f"{exc.cmd[1]} terminou com código {exc.returncode}. Confira a saída acima.", 31)
+        return 1
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+        status("ERRO", str(exc), 31)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"Não foi possível iniciar: {exc}", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(cli())
