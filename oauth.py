@@ -133,16 +133,23 @@ def authorize(handler, query):
             "challenge": query["code_challenge"], "state": query["state"], "resource": RESOURCE, "scope": SCOPE})
         pairing = issue(conn, "pair", 600, {"request": digest(request_id)})
     print("\nChatGPT: nova autorização. Chave de uso único (10 minutos): " + pairing, flush=True)
-    body = ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><title>Termux MCP</title>"
-            "<h1>Autorizar ChatGPT no Termux</h1><p>Esta conexão permite as ferramentas de diagnóstico "
-            "e operações de arquivos existentes, inclusive via root quando autorizado. "
-            "Somente continue se você iniciou esta conexão.</p>"
-            "<p>Digite a chave de uso único que acabou de aparecer no terminal do Termux. "
-            "Nunca use o token Cloudflare ou o Bearer nesta tela.</p>"
-            "<form method='post' action='/oauth/approve'>"
-            "<input type='hidden' name='request' value='" + html.escape(request_id, quote=True) + "'>"
-            "<input type='password' name='pair' required autocomplete='off'>"
-            "<button type='submit'>Autorizar</button></form></html>")
+    body = ("""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Conectar Termux MCP</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#090d13;color:#edf5f1;font-family:system-ui,-apple-system,sans-serif}
+main{width:min(100%,440px);padding:32px;border:1px solid #283a34;border-radius:22px;background:#111a19;box-shadow:0 24px 70px #0008}
+.badge{display:inline-block;padding:7px 11px;border:1px solid #315647;border-radius:999px;color:#91e7bc;background:#162d24;font-size:.72rem;font-weight:700;letter-spacing:.08em}
+h1{margin:22px 0 10px;font-size:clamp(1.65rem,7vw,2.1rem);line-height:1.12;letter-spacing:-.04em}p{color:#b2c1b9;line-height:1.6;font-size:.95rem}
+label{display:block;margin:24px 0 8px;font-size:.88rem;font-weight:700}input{width:100%;padding:15px;border:1px solid #40554b;border-radius:12px;background:#0b1311;color:#fff;font-size:16px;outline:none}
+input:focus{border-color:#75e4a8;box-shadow:0 0 0 3px #75e4a830}button{width:100%;margin-top:16px;padding:15px;border:0;border-radius:12px;background:#8df2b7;color:#082015;font-size:1rem;font-weight:750;cursor:pointer}button:hover{background:#adffce}button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.note{margin:22px 0 0;padding-top:18px;border-top:1px solid #293c32;font-size:.8rem;color:#92a79a}
+</style></head><body><main><span class="badge">TERMUX MCP</span><h1>Conectar ao ChatGPT</h1>
+<p>Use a chave que acabou de aparecer no terminal do Termux para autorizar esta conexão.</p>
+<form method="post" action="/oauth/approve"><input type="hidden" name='request' value='""" + html.escape(request_id, quote=True) + """'>
+<label for="pair">Chave de pareamento</label><input id="pair" type="password" name="pair" placeholder="Cole sua chave aqui" required autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="submit">Autorizar conexão</button></form>
+<p class="note">Autorize apenas conexões iniciadas por você. Esta conexão pode acessar arquivos, inclusive com root quando autorizado. Não use o token Cloudflare ou Bearer aqui.</p>
+</main></body></html>""")
     handler.reply(200, body.encode(), "text/html; charset=utf-8")
 
 def approve(handler, params):
