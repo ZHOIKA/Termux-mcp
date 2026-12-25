@@ -251,8 +251,9 @@ def app_list(args):
 def app_launch(args):
     package = package_name(args.get("package"))
     result = subprocess.run(["/system/bin/am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package], capture_output=True, text=True, timeout=15)
-    if result.returncode != 0 or "unable to resolve Intent" in result.stdout.lower():
-        fail("LAUNCH", "não foi possível abrir o app")
+    if result.returncode != 0 or "unable to resolve intent" in result.stdout.lower():
+        detail = " ".join((result.stdout + " " + result.stderr).split())[:240]
+        fail("LAUNCH", detail or "Android não conseguiu resolver a tela inicial do app")
     return {"package": package, "launched": True}
 
 def app_export_apk(args):
