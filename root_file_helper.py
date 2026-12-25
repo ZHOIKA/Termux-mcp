@@ -340,7 +340,20 @@ def app_export_apk(args):
     os.chmod(dest, 0o600)
     return {"package": package, "path": "/MCP/" + package + ".apk", "bytes": dest.stat().st_size}
 
+def shell_exec(args):
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip() or len(command) > 16384:
+        fail("COMMAND", "comando vazio ou acima de 16 KiB")
+    try:
+        result = subprocess.run(["/system/bin/sh", "-c", command], capture_output=True,
+                                text=True, errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        fail("TIMEOUT", "comando excedeu 120 segundos")
+    output = (result.stdout + result.stderr)[:64000]
+    return {"exit_code": result.returncode, "output": output}
+
 HANDLERS = {
+    "shell_exec": shell_exec,
     "app_list": app_list,
     "app_launch": app_launch,
     "app_export_apk": app_export_apk,
