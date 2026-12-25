@@ -147,10 +147,45 @@ input:focus{border-color:#75e4a8;box-shadow:0 0 0 3px #75e4a830}button{width:100
 <p>Use a chave que acabou de aparecer no terminal do Termux para autorizar esta conexão.</p>
 <form method="post" action="/oauth/approve"><input type="hidden" name='request' value='""" + html.escape(request_id, quote=True) + """'>
 <label for="pair">Chave de pareamento</label><input id="pair" type="password" name="pair" placeholder="Cole sua chave aqui" required autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="button" id="check">Verificar chave</button>
+<p id="status" role="status" aria-live="polite"></p>
 <button type="submit">Autorizar conexão</button></form>
 <p class="note">Autorize apenas conexões iniciadas por você. Esta conexão pode acessar arquivos, inclusive com root quando autorizado. Não use o token Cloudflare ou Bearer aqui.</p>
-</main></body></html>""")
+</main><script>
+const form = document.querySelector('form');
+const check = document.querySelector('#check');
+const status = document.querySelector('#status');
+check.addEventListener('click', async () => {
+  const pair = document.querySelector('#pair');
+  if (!pair.value.trim()) { status.textContent = 'Digite a chave que apareceu no Termux.'; return; }
+  check.disabled = true;
+  status.textContent = 'Verificando...';
+  try {
+    const response = await fetch('/oauth/check', {method:'POST', credentials:'omit',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams(new FormData(form))});
+    const result = await response.json();
+    status.textContent = result.valid
+      ? 'Chave válida! Toque em Autorizar conexão para continuar no ChatGPT.'
+      : result.reason === 'request'
+        ? 'Esta página expirou ou já foi usada. Inicie uma nova conexão no ChatGPT.'
+        : 'Chave inválida, expirada ou de outra tentativa. Confira a chave no Termux.';
+  } catch (_) { status.textContent = 'Não foi possível verificar. Confira se o servidor e o túnel estão ligados.'; }
+  finally { check.disabled = false; }
+});
+</script></body></html>""")
     handler.reply(200, body.encode(), "text/html; charset=utf-8")
+
+def check_pair(handler, params):
+    with database() as conn:
+        request_id = params.get("request", "")
+        data = lookup(conn, request_id, "request")
+        pairing = lookup(conn, params.get("pair", "").strip(), "pair")
+        valid = bool(data and pairing is not None and
+                     (not pairing.get("request") or pairing["request"] == digest(request_id)) and
+                     data["redirect"] == setting(conn, "redirect"))
+        reason = None if valid else ("request" if not data else "pair")
+    return json_reply(handler, 200, {"valid": valid, "reason": reason})
 
 def approve(handler, params):
     with database() as conn:
@@ -209,7 +244,7 @@ def route(handler):
     url = urlsplit(handler.path)
     path = url.path
     if path not in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
-                    "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/approve", "/oauth/token"):
+                    "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/approve", "/oauth/check", "/oauth/token"):
         return False
     # Close on early errors so unread HTTP bodies cannot corrupt the next request.
     handler.close_connection = True
@@ -220,7 +255,7 @@ def route(handler):
             json_reply(handler, 200, authorization_metadata())
         elif handler.command == "GET" and path == "/oauth/authorize":
             authorize(handler, fields(url.query))
-        elif handler.command == "POST" and path == "/oauth/approve":
+        elif handler.command == "POST" and path in ("/oauth/approve", "/oauth/check"):
             # The approval form is served with a restrictive CSP and uses two
             # independent single-use secrets (request and local pairing key).
             # Referrer-Policy: no-referrer can cause browsers to send Origin: null.
@@ -228,7 +263,11 @@ def route(handler):
             if handler.headers.get("Origin") not in (None, "null", ISSUER) or handler.headers.get("Sec-Fetch-Site") == "cross-site":
                 json_reply(handler, 403, {"error": "invalid_origin"})
             else:
-                approve(handler, form(handler))
+                params = form(handler)
+                if path == "/oauth/check":
+                    check_pair(handler, params)
+                else:
+                    approve(handler, params)
         elif handler.command == "POST" and path == "/oauth/token":
             exchange(handler, form(handler))
         else:
@@ -249,4 +288,5 @@ if __name__ == "__main__":
     else:
         revoke()
         print("Autorizações OAuth revogadas.")
+
 
