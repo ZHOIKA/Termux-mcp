@@ -142,6 +142,19 @@ As consultas ADB não recebem argumentos. As ferramentas de arquivo usam caminho
 
 ## Solução de problemas
 
+Para diagnosticar uma leitura que aparece vazia no cliente, inicie o túnel com
+`TERMUX_MCP_DIAGNOSTICS=1 python tunnel.py`. O servidor e o adaptador registram
+no stderr o horário UTC, nome da ferramenta, identificador numérico ou hash do
+identificador textual, duração em milissegundos, bytes da resposta e tipo de
+erro de serialização. Caminhos, argumentos, conteúdo de arquivos e credenciais
+não entram nesses registros. Sem a variável, esses registros ficam desligados.
+`--diagnostico` verifica a configuração do cliente e encerra; ele não ativa os
+registros das chamadas MCP.
+
+`file_read` fornece o mesmo objeto em `structuredContent` e em `content` como
+JSON textual para clientes antigos. Seu `outputSchema` descreve o objeto de
+sucesso; respostas de erro continuam com `isError=true` e texto explicativo.
+
 | Sintoma | Próximo passo |
 | --- | --- |
 | Falha na compilação | Confira `go version`, `clang --version`, espaço livre e conexão com GitHub. Repita a instalação dos pacotes da etapa 1. |

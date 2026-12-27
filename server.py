@@ -6,11 +6,12 @@ import oauth
 import hmac
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
+import mcp_diagnostics as diagnostics
 from terminal_ui import status
 from terminal_events import notify, clean
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -86,6 +87,12 @@ for tool in TOOL_DEFS:
 for tool in TOOL_DEFS:
     tool["_meta"] = {"securitySchemes": [{"type": "oauth2", "scopes": [oauth.SCOPE]}]}
 TOOLS_BY_NAME = {tool["name"]: tool for tool in TOOL_DEFS}
+TOOLS_BY_NAME["file_read"]["outputSchema"] = {
+    "type": "object",
+    "properties": {"path": {"type": "string"}, "encoding": ENCODING,
+                   "size": {"type": "integer"}, "content": {"type": "string"}},
+    "required": ["path", "encoding", "size", "content"],
+}
 
 
 class ToolError(Exception):
@@ -154,21 +161,20 @@ def validate_args(name, args):
 
 
 def file_summary(name, args, result):
-    path = safe_log_value(args.get("path") or args.get("source") or "", 240)
     if name == "file_list":
-        return f"{path} - {result['count']} itens"
+        return f"{result['count']} itens"
     if name == "file_read":
-        return f"{path} - {result['size']} bytes lidos"
+        return f"{result['size']} bytes lidos"
     if name in {"file_create", "file_mkdir"}:
-        return f"{path} - criado"
+        return "criado"
     if name == "file_write":
-        return f"{path} - {result['bytes_written']} bytes escritos"
+        return f"{result['bytes_written']} bytes escritos"
     if name == "file_append":
-        return f"{path} - {result['bytes_appended']} bytes acrescentados"
+        return f"{result['bytes_appended']} bytes acrescentados"
     if name == "file_move":
-        return f"{safe_log_value(args['source'], 120)} -> {safe_log_value(args['destination'], 120)} - movido"
+        return "movido"
     if name == "file_delete":
-        return f"{path} - removido"
+        return "removido"
     return "operação concluída"
 
 
@@ -238,17 +244,11 @@ def run_root_file(name, args):
 
 
 def execute_tool(name, args):
-    path = args.get("path") or args.get("source") or ""
     try:
         if name not in TOOLS_BY_NAME:
             raise ToolError("TOOL_NOT_FOUND: ferramenta não permitida")
         validate_args(name, args)
-        if name == "terminal_exec":
-            command = safe_log_value(args["command"], 180)
-            command = re.sub(r"(?i)(token|password|secret|api[_-]?key)(=|\\s+)([^\\s]+)", r"\\1\\2[oculto]", command)
-            notify("message", "$ " + command)
-        else:
-            notify("message", f"{name} {path}".strip())
+        notify("message", name)
         if name in {"app_list", "app_launch", "app_export_apk", "app_dump_memory", "terminal_exec", "terminal_job_status"}:
             result_data = run_root_file(name, args)
             if name == "terminal_exec":
@@ -275,12 +275,14 @@ def execute_tool(name, args):
         else:
             result_data = run_file(name, args)
             result = {"content": [{"type": "text", "text": json.dumps(result_data, ensure_ascii=False)}], "isError": False}
+            if name == "file_read":
+                result["structuredContent"] = result_data
             summary = file_summary(name, args, result_data)
-        notify("ok", f"{name} {path} · {summary}".strip())
+        notify("ok", f"{name} · {summary}")
         return result
     except Exception as exc:
         message = safe_log_value(str(exc), 300)
-        notify("error", f"{name} {path} · {message}".strip())
+        notify("error", f"{name} falhou ({type(exc).__name__})")
         return {"content": [{"type": "text", "text": message}], "isError": True}
 
 
@@ -306,8 +308,17 @@ def dispatch(request):
         name = params.get("name")
         if not isinstance(name, str) or name not in TOOLS_BY_NAME:
             return error(-32602, "Tool not approved")
+        started = time.monotonic()
         tool_result = execute_tool(name, params.get("arguments", {}))
         result["result"] = tool_result
+        try:
+            size = len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError, UnicodeError) as exc:
+            diagnostics.log("serialization_error", tool=name, request=request["id"], start=started, error=exc)
+            result.pop("result", None)
+            return error(-32603, "Response serialization failed")
+        diagnostics.log("tool_error" if tool_result.get("isError") else "tool_result",
+                        tool=name, request=request["id"], start=started, size=size)
     else:
         return error(-32601, "Method not found")
     return result
@@ -375,7 +386,14 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         response = dispatch(request)
-        self.reply(202 if response is None else 200, b"" if response is None else json.dumps(response, ensure_ascii=False).encode())
+        try:
+            body = b"" if response is None else json.dumps(response, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError, UnicodeError) as exc:
+            diagnostics.log("serialization_error", tool=request.get("params", {}).get("name") if isinstance(request, dict) and isinstance(request.get("params"), dict) else None,
+                            request=request.get("id") if isinstance(request, dict) else None, error=exc)
+            self.reply(500)
+            return
+        self.reply(202 if response is None else 200, body)
     def log_message(self, fmt, *args):
         # Do not log HTTP headers, bearer tokens, request bodies, or file contents.
         return

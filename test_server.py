@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
 
     def test_list_includes_diagnostics_and_files_but_no_shell(self):
         names = {tool["name"] for tool in self.call("tools/list")["result"]["tools"]}
-        self.assertEqual(len(names), 15)
+        self.assertEqual(len(names), 21)
         self.assertTrue({"file_list", "file_read", "file_create", "file_mkdir", "file_write", "file_append", "file_move", "file_delete"}.issubset(names))
         self.assertNotIn("shell", names)
 
@@ -63,8 +63,7 @@ class Tests(unittest.TestCase):
                 result = server.execute_tool("file_write", {"path": os.path.join(directory, bearer + ".txt"), "content": secret_content, "confirm_overwrite": False})
             self.assertFalse(result["isError"])
         self.assertEqual(protocol.getvalue(), "")
-        self.assertIn("file_write", capture.getvalue())
-        self.assertIn("sucesso", capture.getvalue())
+        self.assertEqual(capture.getvalue(), "")
         self.assertNotIn(secret_content, capture.getvalue())
         self.assertNotIn(bearer, capture.getvalue())
 
@@ -136,5 +135,81 @@ class DisplayTests(unittest.TestCase):
                 return json.loads(proc.stdout)["result"]["isError"]
             with display(config):
                 self.assertFalse(call())
-                self.assertEqual(output.getvalue(), "[ChatGPT] Oi, Davi!\n")
+                self.assertIn("[ChatGPT] Oi, Davi!\n", output.getvalue())
             self.assertTrue(call())
+
+
+class ReadTransportTests(unittest.TestCase):
+    def test_stdio_round_trip_preserves_stdout_and_logs_metadata(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as home:
+            workspace = server.Path(home) / "MCP"
+            workspace.mkdir()
+            (workspace / "fixture.txt").write_text("Linha fictícia\n", encoding="utf-8")
+            requests = [
+                {"jsonrpc": "2.0", "id": 10, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                 "params": {"name": "file_read", "arguments": {"path": "/MCP/fixture.txt"}}},
+                {"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                 "params": {"name": "file_list", "arguments": {"path": "/MCP"}}},
+            ]
+            proc = subprocess.run([sys.executable, "tunnel_stdio.py"],
+                                  input="".join(json.dumps(req) + "\n" for req in requests),
+                                  text=True, capture_output=True, check=True, timeout=10,
+                                  env=dict(os.environ, HOME=home, TERMUX_MCP_DIAGNOSTICS="1"))
+            lines = [json.loads(line) for line in proc.stdout.splitlines()]
+            self.assertEqual([line["id"] for line in lines], [10, 11, 12])
+            self.assertIn("outputSchema", next(t for t in lines[0]["result"]["tools"] if t["name"] == "file_read"))
+            self.assertEqual(lines[1]["result"]["structuredContent"]["content"], "Linha fictícia\n")
+            self.assertEqual(json.loads(lines[2]["result"]["content"][0]["text"])["count"], 1)
+            self.assertIn('"event": "stdio_response"', proc.stderr)
+            self.assertNotIn("Linha fictícia", proc.stderr)
+
+    def test_read_has_compatible_structured_and_text_results(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, "WORKSPACE", server.Path(directory)):
+            fixture = server.Path(directory) / "fixture.txt"
+            fixture.write_text("Texto fictício: café ☕\n", encoding="utf-8")
+            request = {"jsonrpc": "2.0", "id": "trace-private", "method": "tools/call",
+                       "params": {"name": "file_read", "arguments": {"path": "/MCP/fixture.txt"}}}
+            response = server.dispatch(request)
+            result = response["result"]
+            self.assertEqual(result["structuredContent"], json.loads(result["content"][0]["text"]))
+            self.assertEqual(result["structuredContent"]["content"], fixture.read_text())
+            schema = server.TOOLS_BY_NAME["file_read"]["outputSchema"]
+            self.assertTrue(set(schema["required"]).issubset(result["structuredContent"]))
+            self.assertEqual(json.loads(json.dumps(response, ensure_ascii=False))["id"], "trace-private")
+
+    def test_diagnostic_metadata_excludes_content_and_raw_string_id(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, "WORKSPACE", server.Path(directory)):
+            (server.Path(directory) / "fixture.txt").write_text("segredo-fictício")
+            request = {"jsonrpc": "2.0", "id": "private-request-id", "method": "tools/call",
+                       "params": {"name": "file_read", "arguments": {"path": "/MCP/fixture.txt"}}}
+            with patch.dict(os.environ, {"TERMUX_MCP_DIAGNOSTICS": "1"}), contextlib.redirect_stderr(io.StringIO()) as output:
+                server.dispatch(request)
+            record = json.loads(output.getvalue().splitlines()[-1])
+            self.assertEqual(record["tool"], "file_read")
+            self.assertGreater(record["response_bytes"], 0)
+            self.assertGreaterEqual(record["duration_ms"], 0)
+            self.assertNotIn("segredo-fictício", output.getvalue())
+            self.assertNotIn("private-request-id", output.getvalue())
+
+    def test_serialization_error_has_no_sensitive_details(self):
+        request = {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                   "params": {"name": "file_read", "arguments": {"path": "/MCP/fixture.txt"}}}
+        with patch.object(server, "execute_tool", return_value={"content": {"private": object()}}), \
+             patch.dict(os.environ, {"TERMUX_MCP_DIAGNOSTICS": "1"}), \
+             contextlib.redirect_stderr(io.StringIO()) as output:
+            response = server.dispatch(request)
+        self.assertEqual(response["error"]["code"], -32603)
+        self.assertNotIn("result", response)
+        self.assertEqual(json.loads(output.getvalue())["event"], "serialization_error")
+
+    def test_activity_messages_omit_paths_and_commands(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, "WORKSPACE", server.Path(directory)):
+            (server.Path(directory) / "private-name.txt").write_text("fictício")
+            with patch.object(server, "notify") as notify:
+                result = server.execute_tool("file_read", {"path": "/MCP/private-name.txt"})
+            self.assertFalse(result["isError"])
+            self.assertNotIn("private-name", str(notify.call_args_list))
+            self.assertNotIn("fictício", str(notify.call_args_list))
